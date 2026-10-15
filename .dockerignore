@@ -1,0 +1,10 @@
+.env
+.venv
+node_modules
+data
+.cache
+.git
+dist
+test-results
+*.jar
+__pycache__

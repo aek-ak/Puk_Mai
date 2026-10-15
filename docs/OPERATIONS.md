@@ -1,0 +1,78 @@
+# ติดตั้งและดูแลระบบ
+
+## เริ่มจากเครื่องใหม่
+
+1. Clone repo แล้วติดตั้ง Node.js 20.19+/22.12+, Python 3.10–3.13 และ FFmpeg
+2. สร้าง `.venv` และติดตั้ง `requirements-whisper.txt` สำหรับ Windows
+3. รัน `npm ci` และ `npm run build`
+4. คัดลอก `.env.example` เป็น `.env` และใส่คีย์ที่ได้รับสิทธิ์ของตนเอง
+5. เริ่ม ASR พอร์ต 8001 และเว็บพอร์ต 8000 ตาม README
+6. เปิด `/dev` ตรวจว่า ASR เป็น ready และกด “ตรวจการเรียกจริง” ของ Text API
+
+ตัวอย่าง PowerShell:
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-whisper.txt
+npm.cmd ci
+Copy-Item .env.example .env
+npm.cmd run build
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+```
+
+คำสั่ง `Copy-Item` ใช้ตอนติดตั้งครั้งแรก อย่าเขียนทับ `.env` เดิมที่ตั้งค่าไว้แล้ว คำสั่งใน README มีวิธีแยกรันสอง terminal ด้วย
+
+## ตัวแปรตั้งค่า
+
+| ตัวแปร | ค่าเริ่มต้น/ตัวอย่าง | ความหมาย |
+|---|---|---|
+| `TYPHOON_API_KEY` | ว่างใน repo | secret สำหรับ Text API เท่านั้น |
+| `TYPHOON_TEXT_MODEL` | `typhoon-v2.5-30b-a3b-instruct` | รุ่นข้อความที่บัญชีเรียกได้ |
+| `ASR_SERVICE_URL` | `http://127.0.0.1:8001` | URL worker จากมุมมอง backend |
+| `ASR_MODEL_ID` | Isan Whisper ใน `.env.example` | รุ่นที่ worker โหลด |
+| `ASR_DEVICE` | `auto` | `cpu`, `cuda` หรือเลือกตาม PyTorch |
+| `HF_HOME` | `.cache/huggingface` | เก็บ checkpoint ที่ดาวน์โหลด |
+| `DATABASE_PATH` | `data/pukmai.sqlite3` | ฐานข้อมูลประวัติ |
+| `FFMPEG_PATH` | `ffmpeg` | ชื่อใน PATH หรือ path เต็มของ executable |
+
+แก้ `.env` แล้วต้องเริ่มบริการที่เกี่ยวข้องใหม่ อย่าตั้งคีย์ในตัวแปรชื่อขึ้นต้น `VITE_` หรือเขียนลง frontend
+
+## เปิด หยุด และเริ่มใหม่
+
+`scripts/start.ps1` เริ่ม process แบบซ่อนหน้าต่าง บันทึก log ไว้ใน `data/` และตรวจ HTTP ของพอร์ตที่กำหนดก่อนเริ่มเพิ่ม โมเดลใช้เวลาดาวน์โหลดและโหลดในครั้งแรก เว็บเริ่มใช้งานส่วนกรอกเองได้ระหว่างรอ
+
+ถ้ารันใน terminal ให้หยุดด้วย Ctrl+C ถ้าเริ่มผ่านสคริปต์ ให้ตรวจ PID ที่สคริปต์เริ่มใน `data/started-processes.json` และ command ของ process ก่อนหยุด:
+
+```powershell
+Get-CimInstance Win32_Process |
+  Where-Object { $_.Name -match '^python' -and $_.CommandLine -match 'uvicorn backend\.(main|asr_service):app' } |
+  Select-Object ProcessId, CommandLine
+# ใช้ PID ของบริการในโครงการนี้ที่ตรวจแล้วเท่านั้น
+Stop-Process -Id <PID>
+```
+
+ห้ามหยุด Python ทุกตัวรวมกัน เพราะอาจมีโปรแกรมอื่นใช้ Python อยู่ สคริปต์ start บันทึกเฉพาะ process ที่เริ่มในรอบนั้น การรันซ้ำเมื่อบริการเปิดอยู่แล้วอาจไม่มี PID ใหม่
+
+## CPU / GPU / Linux
+
+- รอบที่ตรวจจริงใช้ Windows + PyTorch CPU + Isan Whisper โมเดลโหลดครั้งเดียวแล้วใช้ซ้ำ
+- เครื่องที่มี NVIDIA GPU ต้องติดตั้ง PyTorch แบบ CUDA ที่เข้ากับ driver แล้วตรวจ `torch.cuda.is_available()` ก่อนตั้ง `cuda` หรือ `auto`
+- `compose.yaml` เตรียม Linux/NeMo สำหรับ Isan Real-time ใช้ `docker compose up --build -d asr` หลังหยุด worker เดิมบนพอร์ต 8001
+- Docker/GPU และ WSL ยังไม่ได้ตรวจรันจริงในรอบนี้ อย่าถือว่าสำเร็จจน `/health` เป็น ready และทดสอบไฟล์เสียงจริงผ่าน
+- ย้าย ASR ไปเครื่องอื่นได้โดยตั้ง `ASR_SERVICE_URL` ให้ชี้ worker contract เดิม ไม่ต้องคัดลอกคีย์ Typhoon ไปที่เครื่อง ASR
+
+## สำรองและย้ายข้อมูล
+
+ปิดเว็บ backend ก่อนคัดลอกฐานข้อมูล เพื่อหลีกเลี่ยงการคัดลอกไม่ครบขณะ SQLite ใช้ WAL คัดลอก `data/` ไปยังที่สำรองที่เข้าถึงได้เฉพาะผู้ดูแล แล้วเปิด backend ใหม่ ไม่ต้องสำรองโมเดลหากยอมดาวน์โหลดใหม่ได้
+
+หากต้องสำรองขณะระบบเปิดอยู่ ให้ใช้ SQLite backup API แทนการคัดลอกเฉพาะ `.sqlite3` โดยตรง การนำขึ้น repo ไม่ใช่การสำรองข้อมูลเกษตรกร
+
+เมื่อย้ายเครื่อง ให้ตั้ง `DATABASE_PATH` ไปยังฐานข้อมูลที่สำรอง กำหนด `.env` ใหม่แยกต่างหาก แล้วตรวจประวัติและเวลาไทยหลังเริ่มระบบ
+
+## ข้อมูลที่ไม่อยู่ใน Git
+
+`.env`, virtual environment, dependencies, build output, cache โมเดล, `data/` (ฐานข้อมูล เสียง และ log), test artifacts ชั่วคราว และไฟล์ JAR เดิมที่ไม่เกี่ยวข้องถูกยกเว้น มีเพียง `.env.example` ที่คีย์ว่างและภาพ UI สาธิตใน `artifacts/` สำหรับเอกสาร
+
+## ก่อนใช้หลายคนหรือเปิดอินเทอร์เน็ต
+
+ปัจจุบัน bind localhost ไม่มีระบบบัญชีผู้ใช้ อย่าเปิดพอร์ตตรงออกอินเทอร์เน็ต ให้เพิ่ม authentication/authorization, HTTPS, ข้อจำกัด upload ที่ reverse proxy, rate limiting, การแบ่งสิทธิ์ข้อมูลแต่ละสมาชิก และนโยบายสำรอง/เก็บข้อมูลก่อนใช้งานจริง บนมือถือจริง microphone ต้องอยู่ใน secure context เช่น HTTPS
