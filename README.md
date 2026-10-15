@@ -16,8 +16,8 @@ React + TypeScript + FastAPI + SQLite แยกบริการถอดเส
 ## ดาวน์โหลดโครงการ
 
 ```powershell
-git clone https://github.com/aek-ak/Pluk_Mai.git
-cd Pluk_Mai
+git clone https://github.com/aek-ak/Puk_Mai.git
+cd Puk_Mai
 ```
 
 ไฟล์ใน repo ไม่มีคีย์ ข้อมูลบันทึก ไฟล์เสียง dependencies หรือโมเดลที่ดาวน์โหลดไว้ ให้ติดตั้งตามหัวข้อด้านล่างและสร้าง `.env` ของเครื่องเอง
