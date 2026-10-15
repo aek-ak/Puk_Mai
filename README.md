@@ -37,7 +37,15 @@ cd Puk_Mai
 powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
 ```
 
-สคริปต์เริ่มบริการในเบื้องหลังโดยไม่เปิดหน้าต่างเพิ่ม เขียน log ใน `data/` และตรวจบริการเดิมก่อนเริ่มใหม่ หากแก้ `.env` หรือ backend ต้องปิดโปรเซสบริการเดิมแล้วเริ่มใหม่ ดู PID ที่สคริปต์เริ่มใน `data/started-processes.json` หรือรันสองบริการใน terminal แยกกันตามคำสั่งด้านล่างเพื่อหยุดด้วย Ctrl+C
+สคริปต์เปิด CLI สองหน้าต่าง (`WEB :8000` และ `ASR :8001`) ให้เห็น log และกด **Ctrl+C** หยุดแต่ละบริการได้ หากมีบริการเบื้องหลังเดิม ให้ใช้ `scripts/start.ps1 -Restart` เพื่อย้ายมารันใน CLI รอบใหม่ ตัวนับ monitor จะเริ่มใหม่หลัง restart
+
+หยุดทั้งสองบริการได้จาก PowerShell ในโฟลเดอร์โครงการ:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
+```
+
+หยุดเฉพาะโมเดลใช้ `scripts/stop.ps1 -Service asr` หรือเฉพาะเว็บใช้ `-Service web` หากต้องการรันแบบซ่อนหน้าต่างจริง ๆ ใช้ `scripts/start.ps1 -Background` ซึ่งจะเขียน log ใน `data/`
 
 ## ติดตั้งใหม่บน Windows
 

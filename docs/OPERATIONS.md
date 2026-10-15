@@ -39,19 +39,21 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
 
 ## เปิด หยุด และเริ่มใหม่
 
-`scripts/start.ps1` เริ่ม process แบบซ่อนหน้าต่าง บันทึก log ไว้ใน `data/` และตรวจ HTTP ของพอร์ตที่กำหนดก่อนเริ่มเพิ่ม โมเดลใช้เวลาดาวน์โหลดและโหลดในครั้งแรก เว็บเริ่มใช้งานส่วนกรอกเองได้ระหว่างรอ
-
-ถ้ารันใน terminal ให้หยุดด้วย Ctrl+C ถ้าเริ่มผ่านสคริปต์ ให้ตรวจ PID ที่สคริปต์เริ่มใน `data/started-processes.json` และ command ของ process ก่อนหยุด:
+`scripts/start.ps1` เปิด CLI สองหน้าต่างให้เห็น log และกด **Ctrl+C** หยุดแต่ละบริการได้ หน้าต่างชื่อ `WEB :8000` คือเว็บ และ `ASR :8001` คือโมเดล หากมีบริการเบื้องหลังรันอยู่แล้ว ให้ใช้ `-Restart` เพื่อหยุดเฉพาะ process โครงการนี้แล้วเปิดใน CLI ใหม่ ตัวนับ monitor เริ่มใหม่หลัง restart
 
 ```powershell
-Get-CimInstance Win32_Process |
-  Where-Object { $_.Name -match '^python' -and $_.CommandLine -match 'uvicorn backend\.(main|asr_service):app' } |
-  Select-Object ProcessId, CommandLine
-# ใช้ PID ของบริการในโครงการนี้ที่ตรวจแล้วเท่านั้น
-Stop-Process -Id <PID>
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -Restart
+# หยุดทั้งหมด
+powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
+# หยุดเฉพาะโมเดลเพื่อคืน RAM
+powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1 -Service asr
+# ดู PID ของบริการในโครงการนี้
+.\.venv\Scripts\python.exe scripts/service_control.py status
 ```
 
-ห้ามหยุด Python ทุกตัวรวมกัน เพราะอาจมีโปรแกรมอื่นใช้ Python อยู่ สคริปต์ start บันทึกเฉพาะ process ที่เริ่มในรอบนั้น การรันซ้ำเมื่อบริการเปิดอยู่แล้วอาจไม่มี PID ใหม่
+ตัว stop เลือกเฉพาะ uvicorn module ของ Pukmai ที่ working directory ตรงกับ checkout นี้ จึงไม่ใช้วิธีหยุด Python ทุกตัว เมื่อใช้ stop.ps1 หน้าต่าง CLI อาจยังเปิดอยู่แต่บริการหยุดแล้ว ใช้ `exit` ปิดหน้าต่างได้
+
+หากต้องการโหมดซ่อนหน้าต่าง ใช้ `scripts/start.ps1 -Background` ซึ่งเขียน log ไว้ใน `data/` สคริปต์ตรวจบริการเดิมก่อนเริ่มเพิ่ม และบันทึก PID ที่เริ่มในรอบนั้นใน `data/started-processes.json` โมเดลใช้เวลาดาวน์โหลด/โหลดในครั้งแรก เว็บใช้ส่วนกรอกเองได้ระหว่างรอ
 
 ## Monitor บริการที่รันอยู่
 
