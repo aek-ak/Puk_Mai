@@ -29,6 +29,10 @@ import {
   X,
   Sun,
   ShieldCheck,
+  Activity as ActivityIcon,
+  Cpu,
+  MemoryStick,
+  Server,
 } from "lucide-react";
 import "@fontsource/noto-sans-thai/400.css";
 import "@fontsource/noto-sans-thai/500.css";
@@ -90,16 +94,188 @@ type RecordItem = Context &
     asr_model_id: string | null;
     farmer_status: string;
   };
-type Health = {
-  asr: {
-    status: string;
-    model_id?: string;
-    provider?: string;
-    error?: string;
-    device?: string;
-  };
-  text: { status: string; model_id: string; provider: string };
+type RuntimeEvent = {
+  operation: string;
+  outcome: string;
+  http_status: number | null;
+  processing_ms: number;
+  finished_at: string;
 };
+type Runtime = {
+  pid: number | null;
+  uptime_seconds: number;
+  cpu_percent: number | null;
+  ram_mb: number | null;
+  requests_total: number;
+  successes_total: number;
+  failures_total: number;
+  active_requests: number;
+  active_seconds: number | null;
+  last_request: RuntimeEvent | null;
+  recent_requests: RuntimeEvent[];
+};
+type ServiceHealth = {
+  status: string;
+  model_id?: string;
+  provider?: string;
+  error?: string;
+  device?: string;
+  runtime?: Runtime | null;
+};
+type Health = { asr: ServiceHealth; text: ServiceHealth };
+
+const elapsedLabel = (seconds: number) =>
+  seconds < 60
+    ? `${Math.floor(seconds)} วินาที`
+    : seconds < 3600
+      ? `${Math.floor(seconds / 60)} นาที`
+      : `${Math.floor(seconds / 3600)} ชม. ${Math.floor((seconds % 3600) / 60)} นาที`;
+function RuntimeStats({
+  service,
+  kind,
+}: {
+  service?: ServiceHealth;
+  kind: "asr" | "text";
+}) {
+  const runtime = service?.runtime;
+  const active =
+    service?.status !== "unavailable" && !!runtime?.active_requests;
+  const last = runtime?.last_request;
+  return (
+    <div className="runtime-stats">
+      <div
+        className={"runtime-activity " + (active ? "working" : "")}
+        role="status"
+      >
+        {active ? (
+          <LoaderCircle size={18} className="spin" />
+        ) : (
+          <ActivityIcon size={18} />
+        )}
+        <span>
+          {active
+            ? kind === "asr"
+              ? "กำลังแปลงเสียง"
+              : "กำลังเรียก Typhoon Text API"
+            : service?.status === "ready"
+              ? kind === "asr"
+                ? "พร้อมรับเสียง · โมเดลอยู่ในหน่วยความจำ"
+                : "พร้อมเรียกผ่านอินเทอร์เน็ต"
+              : "ยังไม่พร้อมรับงาน"}
+          {active && runtime?.active_seconds != null && (
+            <small>ทำงานมา {elapsedLabel(runtime.active_seconds)}</small>
+          )}
+        </span>
+      </div>
+      {!runtime ? (
+        <p className="muted">ยังไม่มีข้อมูล monitor จากบริการนี้</p>
+      ) : (
+        <>
+          {kind === "asr" ? (
+            <div className="resource-grid">
+              <div>
+                <span>
+                  <Cpu size={17} />
+                  CPU ของตัวถอดเสียง
+                </span>
+                <strong data-testid="asr-cpu">
+                  {runtime.cpu_percent == null
+                    ? "กำลังวัด"
+                    : `${runtime.cpu_percent.toFixed(1)}%`}
+                </strong>
+                <meter
+                  min="0"
+                  max="100"
+                  value={runtime.cpu_percent || 0}
+                  aria-label="การใช้ CPU ของบริการถอดเสียง"
+                />
+                <small>สัดส่วนเทียบ CPU ทั้งเครื่อง</small>
+              </div>
+              <div>
+                <span>
+                  <MemoryStick size={17} />
+                  RAM ของตัวถอดเสียง
+                </span>
+                <strong data-testid="asr-ram">
+                  {runtime.ram_mb == null
+                    ? "—"
+                    : runtime.ram_mb >= 1024
+                      ? `${(runtime.ram_mb / 1024).toFixed(2)} GB`
+                      : `${runtime.ram_mb.toFixed(0)} MB`}
+                </strong>
+                <small>
+                  PID {runtime.pid} ·{" "}
+                  {service?.device === "cuda" ? "ใช้ GPU" : "ใช้ CPU"}
+                </small>
+              </div>
+            </div>
+          ) : (
+            <p className="runtime-remote">
+              <Server size={17} />
+              โมเดลข้อความอยู่ที่ Typhoon ไม่ใช้ RAM โหลดโมเดลบนเครื่องนี้
+            </p>
+          )}
+          <div className="request-counts">
+            <span>
+              เรียกแล้ว
+              <strong data-testid={`${kind}-requests`}>
+                {runtime.requests_total}
+              </strong>
+            </span>
+            <span>
+              สำเร็จ<strong>{runtime.successes_total}</strong>
+            </span>
+            <span>
+              ผิดพลาด<strong>{runtime.failures_total}</strong>
+            </span>
+          </div>
+          <p className="runtime-last">
+            {last ? (
+              <>
+                งานล่าสุด {last.outcome === "success" ? "สำเร็จ" : "ผิดพลาด"} ·{" "}
+                {(last.processing_ms / 1000).toFixed(2)} วินาที
+                <br />
+                {new Date(last.finished_at).toLocaleTimeString("th-TH", {
+                  timeZone: "Asia/Bangkok",
+                })}{" "}
+                น. (เวลาไทย)
+              </>
+            ) : (
+              "ยังไม่มีการเรียกงานหลังเริ่มบริการรอบนี้"
+            )}
+          </p>
+          <small className="runtime-uptime">
+            เปิดบริการมา {elapsedLabel(runtime.uptime_seconds)} ·
+            ตัวนับเริ่มใหม่เมื่อรีสตาร์ต
+          </small>
+          {!!runtime.recent_requests.length && (
+            <details className="runtime-events">
+              <summary>ดู {runtime.recent_requests.length} งานล่าสุด</summary>
+              <ul>
+                {runtime.recent_requests.map((event, i) => (
+                  <li key={`${event.finished_at}-${i}`}>
+                    <time>
+                      {new Date(event.finished_at).toLocaleTimeString("th-TH", {
+                        timeZone: "Asia/Bangkok",
+                      })}
+                    </time>
+                    <span>
+                      {event.outcome === "success" ? "สำเร็จ" : "ผิดพลาด"}
+                      {event.http_status ? ` (${event.http_status})` : ""}
+                    </span>
+                    <span>
+                      {(event.processing_ms / 1000).toFixed(2)} วินาที
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 const activities: Record<
   Activity,
   { label: string; hint: string; example: string; icon: typeof Sprout }
@@ -249,6 +425,8 @@ function FieldScene({ variant = 0 }: { variant?: number }) {
 function App() {
   const [data, setData] = useState<Bootstrap | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
+  const [healthUpdatedAt, setHealthUpdatedAt] = useState<number | null>(null);
+  const [healthUnavailable, setHealthUnavailable] = useState(false);
   const [page, setPage] = useState(
     location.pathname === "/dev"
       ? "dev"
@@ -309,14 +487,31 @@ function App() {
     void load();
   }, []);
   useEffect(() => {
-    const refresh = () =>
-      api<Health>("/health")
-        .then(setHealth)
-        .catch(() => {});
+    let cancelled = false;
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const status = await api<Health>("/health");
+        if (!cancelled) {
+          setHealth(status);
+          setHealthUpdatedAt(Date.now());
+          setHealthUnavailable(false);
+        }
+      } catch {
+        if (!cancelled) setHealthUnavailable(true);
+      } finally {
+        pending = false;
+      }
+    };
     void refresh();
-    const interval = setInterval(refresh, 12000);
-    return () => clearInterval(interval);
-  }, []);
+    const interval = setInterval(refresh, page === "dev" ? 3000 : 12000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [page]);
   useEffect(() => {
     if (page === "history" && data)
       void run("กำลังเปิดประวัติ", async () =>
@@ -1453,6 +1648,24 @@ function App() {
                   </div>
                   <FlaskConical size={44} strokeWidth={1.2} />
                 </div>
+                <div className="monitor-heading">
+                  <span>
+                    <ActivityIcon size={19} />
+                    Monitor บริการที่กำลังรัน
+                  </span>
+                  <small>
+                    {healthUnavailable
+                      ? "เชื่อมต่อไม่ได้ · ค่าด้านล่างเป็นข้อมูลครั้งก่อน"
+                      : `อัปเดตทุก 3 วินาที${healthUpdatedAt ? " · ล่าสุด " + new Date(healthUpdatedAt).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok" }) : ""}`}
+                  </small>
+                </div>
+                {healthUnavailable && (
+                  <div className="notice monitor-warning" role="alert">
+                    <AlertCircle size={19} />
+                    ยังอ่านสถานะใหม่ไม่ได้ ตรวจว่า backend ยังเปิดอยู่
+                    ข้อมูลด้านล่างอาจเก่า
+                  </div>
+                )}
                 <div className="dev-status">
                   {(["asr", "text"] as const).map((k) => (
                     <div className="panel" key={k}>
@@ -1462,10 +1675,14 @@ function App() {
                       <span
                         className={
                           "status-pill " +
-                          (health?.[k].status === "ready" ? "ready" : "")
+                          (!healthUnavailable && health?.[k].status === "ready"
+                            ? "ready"
+                            : "")
                         }
                       >
-                        {health?.[k].status || "กำลังตรวจ"}
+                        {healthUnavailable
+                          ? "ข้อมูลเก่า"
+                          : health?.[k].status || "กำลังตรวจ"}
                       </span>
                       <p>Provider: {health?.[k].provider || "—"}</p>
                       <code>
@@ -1495,9 +1712,50 @@ function App() {
                           ตรวจการเรียกจริง
                         </button>
                       )}
+                      <RuntimeStats
+                        service={
+                          healthUnavailable
+                            ? { ...health?.[k], status: "unavailable" }
+                            : health?.[k]
+                        }
+                        kind={k}
+                      />
                     </div>
                   ))}
                 </div>
+                <section
+                  className="usage-flow"
+                  aria-label="เว็บเรียกใช้ Typhoon ตรงไหน"
+                >
+                  <h2>เว็บเรียกใช้มันตรงไหน</h2>
+                  <ol>
+                    <li>
+                      <Mic size={21} />
+                      <strong>1. อัดเสียง</strong>
+                      <span>เสียงยังอยู่ในเบราว์เซอร์ ยังไม่ส่งเข้าโมเดล</span>
+                    </li>
+                    <li>
+                      <Cpu size={21} />
+                      <strong>2. ส่งเสียงให้ Isan</strong>
+                      <span>
+                        กด “ตรวจข้อมูล” หรือ “ทดสอบเฉพาะ ASR”
+                        เพื่อถอดเสียงที่บริการพอร์ต 8001
+                      </span>
+                    </li>
+                    <li>
+                      <Server size={21} />
+                      <strong>3. จัดลงแบบฟอร์ม</strong>
+                      <span>
+                        ส่งข้อความให้ Typhoon Text API แล้วกลับมาให้คุณตรวจ
+                        ก่อนยืนยันบันทึก
+                      </span>
+                    </li>
+                  </ol>
+                  <p>
+                    การเปิดโมเดลรอไว้ช่วยให้ส่งเสียงครั้งต่อไปได้ทันที
+                    โดยไม่โหลดโมเดลใหม่ทุกครั้ง
+                  </p>
+                </section>
                 <section className="panel dev-panel">
                   <div className="form-grid">
                     <label>

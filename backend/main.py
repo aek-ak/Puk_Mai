@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, ValidationError
 from backend.domain import BKK, PLOTS, INPUTS, CROPS, DESTINATIONS, ACTIVITIES, UNITS, StrictModel, Context, Fields, Extraction, conflict_checks, missing_fields
 from backend.audio import read_upload, normalize
+from backend.monitoring import RuntimeMonitor
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / '.env')
@@ -25,6 +26,7 @@ ASR_URL = os.getenv('ASR_SERVICE_URL', 'http://127.0.0.1:8001').rstrip('/')
 TEXT_URL = 'https://api.opentyphoon.ai/v1'
 TEXT_MODEL = os.getenv('TYPHOON_TEXT_MODEL', 'typhoon-v2.5-30b-a3b-instruct')
 text_state = {'status': 'unverified' if os.getenv('TYPHOON_API_KEY') else 'unconfigured', 'model_id': TEXT_MODEL, 'provider': 'Typhoon Text API'}
+text_monitor = RuntimeMonitor()
 
 def db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -79,12 +81,12 @@ async def health():
             r = await client.get(ASR_URL + '/health')
             r.raise_for_status()
             payload = r.json()
-            asr = {k: payload.get(k) for k in ('status', 'provider', 'model_id', 'device')}
+            asr = {k: payload.get(k) for k in ('status', 'provider', 'model_id', 'device', 'runtime')}
             if asr['status'] == 'error':
                 asr['error'] = 'บริการโหลดโมเดลไม่สำเร็จ ตรวจการติดตั้งและเครือข่ายที่เครื่องบริการเสียง'
     except (httpx.HTTPError, ValueError):
         asr = {'status': 'error', 'error': 'ยังเชื่อมต่อระบบเสียงไม่ได้', 'model_id': None, 'provider': 'configured-asr-service'}
-    return {'asr': asr, 'text': text_state}
+    return {'asr': asr, 'text': {**text_state, 'runtime': text_monitor.snapshot()}}
 
 @app.post('/api/transcribe')
 async def transcribe(file: UploadFile = File(...)):
@@ -128,10 +130,11 @@ async def text_completion(messages, max_tokens=1200):
         raise HTTPException(503, 'ระบบช่วยจัดข้อมูลยังไม่พร้อม คุณกรอกช่องสั้น ๆ เองได้')
     started = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=45) as client:
-            response = await client.post(TEXT_URL + '/chat/completions', headers={'Authorization': 'Bearer ' + key}, json={'model': TEXT_MODEL, 'messages': messages, 'temperature': 0, 'max_tokens': max_tokens, 'stream': False})
-        response.raise_for_status()
-        content = response.json()['choices'][0]['message']['content']
+        with text_monitor.track('chat_completion'):
+            async with httpx.AsyncClient(timeout=45) as client:
+                response = await client.post(TEXT_URL + '/chat/completions', headers={'Authorization': 'Bearer ' + key}, json={'model': TEXT_MODEL, 'messages': messages, 'temperature': 0, 'max_tokens': max_tokens, 'stream': False})
+            response.raise_for_status()
+            content = response.json()['choices'][0]['message']['content']
         text_state.update(status='ready')
         return content, round((time.perf_counter()-started)*1000)
     except (httpx.HTTPError, ValueError, KeyError, IndexError):

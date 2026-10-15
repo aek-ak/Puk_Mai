@@ -10,6 +10,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from backend.audio import read_upload, normalize
+from backend.monitoring import RuntimeMonitor
 
 load_dotenv(Path(__file__).resolve().parents[1] / '.env')
 os.environ.setdefault('HF_HOME', str(Path(__file__).resolve().parents[1] / '.cache' / 'huggingface'))
@@ -18,6 +19,7 @@ ALLOWED = {'typhoon-ai/typhoon-isan-asr-realtime', 'typhoon-ai/typhoon-isan-asr-
 state = {'status': 'loading', 'provider': 'local-huggingface', 'model_id': MODEL_ID, 'device': None, 'error': None}
 model = processor = None
 inference_lock = threading.Lock()
+monitor = RuntimeMonitor(resources=True)
 
 def load_model():
     global model, processor
@@ -53,13 +55,20 @@ app = FastAPI(title='Pukmai Isan ASR', lifespan=lifespan)
 
 @app.get('/health')
 def health():
-    return state
+    return {**state, 'runtime': monitor.snapshot()}
 
 def infer(data):
     if state['status'] != 'ready':
         raise HTTPException(503, state['error'] or 'กำลังเตรียมระบบเสียง กรุณารอสักครู่แล้วลองอีกครั้ง')
     if not inference_lock.acquire(blocking=False):
         raise HTTPException(429, 'ระบบกำลังแปลงเสียงอีกรายการ กรุณาลองอีกครั้ง')
+    try:
+        with monitor.track('transcribe'):
+            return infer_audio(data)
+    finally:
+        inference_lock.release()
+
+def infer_audio(data):
     try:
         started = time.perf_counter()
         with TemporaryDirectory(prefix='pukmai-asr-') as folder:
@@ -83,8 +92,6 @@ def infer(data):
         raise
     except Exception as exc:
         raise HTTPException(503, f'แปลงเสียงไม่สำเร็จ ({type(exc).__name__}) ลองส่งเสียงเดิมอีกครั้ง')
-    finally:
-        inference_lock.release()
 
 @app.post('/transcribe')
 async def transcribe(file: UploadFile = File(...)):

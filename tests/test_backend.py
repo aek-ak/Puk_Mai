@@ -7,12 +7,14 @@ import soundfile as sf
 import httpx
 from fastapi.testclient import TestClient
 from backend import main
+from backend.monitoring import RuntimeMonitor
 from backend.domain import BKK, Context, Fields, Extraction, conflict_checks
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, 'DB_PATH', tmp_path / 'test.sqlite3')
     monkeypatch.delenv('TYPHOON_API_KEY', raising=False)
+    monkeypatch.setattr(main, 'text_monitor', RuntimeMonitor())
     with TestClient(main.app) as c:
         yield c
 
@@ -164,3 +166,20 @@ def test_asr_timeout_and_never_forwards_typhoon_key(client, monkeypatch):
     r = client.post('/api/transcribe', files={'file':('test.wav',wav.getvalue(),'audio/wav')})
     assert r.status_code == 504
     assert 'must-not-go-to-asr' not in r.text
+
+def test_health_forwards_worker_telemetry_and_counts_text_calls(client, monkeypatch):
+    monkeypatch.setenv('TYPHOON_API_KEY', 'unit-test-monitoring-key')
+    original = httpx.AsyncClient
+    def handler(request):
+        if request.url.path == '/health':
+            return httpx.Response(200, json={'status': 'ready', 'model_id': 'typhoon-ai/typhoon-isan-asr-whisper', 'runtime': {'active_requests': 1, 'requests_total': 4, 'ram_mb': 3000}})
+        return httpx.Response(200, json={'choices': [{'message': {'content': 'พร้อม'}}]})
+    monkeypatch.setattr(main.httpx, 'AsyncClient', lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    assert client.post('/api/check-text').status_code == 200
+    status = client.get('/api/health').json()
+    assert status['asr']['runtime']['active_requests'] == 1
+    assert status['asr']['runtime']['ram_mb'] == 3000
+    assert status['text']['runtime']['requests_total'] == 1
+    assert status['text']['runtime']['successes_total'] == 1
+    assert status['text']['runtime']['active_requests'] == 0
+    assert 'unit-test-monitoring-key' not in str(status)

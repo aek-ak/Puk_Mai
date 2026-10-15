@@ -5,13 +5,18 @@
 | ส่วน | ผล |
 |---|---|
 | TypeScript + Vite build | ผ่าน |
-| Backend pytest | 26 กรณีผ่าน |
+| Backend pytest | 31 กรณีผ่าน รวม monitor lifecycle และ API telemetry |
 | Browser workflow/error/upload | 6 กรณีผ่านบน desktop และมือถือจำลอง |
 | MediaRecorder | 1 กรณีผ่าน; ข้ามการทดสอบ timer ซ้ำบน mobile |
 | ASR Isan Whisper | ถอดเสียงจริงผ่าน ทั้ง WAV และ WebM จาก MediaRecorder |
 | Text API | เรียกรุ่น `typhoon-v2.5-30b-a3b-instruct` จริงผ่าน 3 กรณี |
+| Runtime monitor | 5 browser tests ผ่านบน desktop/mobile; ข้ามการเรียกโมเดลซ้ำบน mobile 1 กรณี |
 
 รายงานนี้แยกผลที่เรียกโมเดลจริงจาก fixture ใน automated tests ไม่มีการนำข้อความตัวอย่างสำเร็จรูปไปแสดงเป็นผล ASR
+
+Monitor ตรวจงานจริงหลัง restart แล้ว: เห็น active ระหว่างถอดเสียงและตัวนับสำเร็จเพิ่มขึ้นหลังจบงาน พร้อมเวลา ASR ประมาณ 7.99 วินาทีและ Text probe 1.83 วินาที ทดสอบแจ้งข้อมูลเก่าเมื่ออ่านสถานะใหม่ไม่ได้ด้วย ตัวนับไม่รวมงานก่อน restart และตัวนับ Text วัดการเรียก API ไม่ใช่จำนวนประวัติที่เกษตรกรยืนยัน
+
+![Monitor หลังเรียกบริการจริง](../artifacts/monitor-real-requests.png)
 
 ## ASR จริง
 
@@ -39,7 +44,7 @@
 ## รัน automated tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests/test_backend.py -q
+.\.venv\Scripts\python.exe -m pytest tests/test_backend.py tests/test_monitoring.py -q
 npm.cmd run build
 ```
 

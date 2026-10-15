@@ -29,6 +29,8 @@ cd Pluk_Mai
 - ประวัติ: http://127.0.0.1:8000/history
 - สถานะตัวถอดเสียง: http://127.0.0.1:8001/health
 
+หน้า `/dev` มี monitor ที่อัปเดตทุก 3 วินาที ดู CPU/RAM ของตัวถอดเสียง งานที่กำลังทำ และจำนวน/เวลาของคำขอจริง พร้อมอธิบายจุดที่เว็บเรียกใช้โมเดล ตัวนับเริ่มใหม่หลัง restart อ่านรายละเอียดใน [เอกสารดูแลระบบ](docs/OPERATIONS.md#monitor-บริการที่รันอยู่)
+
 สำหรับเครื่องที่ติดตั้ง dependencies และโมเดล Isan Whisper แล้ว หากปิดบริการไป ให้เปิด PowerShell ในโฟลเดอร์โครงการแล้วรัน (เครื่องใหม่ให้ทำหัวข้อ “ติดตั้งใหม่บน Windows” ก่อน):
 
 ```powershell
@@ -155,7 +157,7 @@ FFmpeg ตรวจเนื้อหาและแปลงไฟล์จร�
 
 ไฟล์นี้เป็นเสียงภาษาไทยตัวอย่างสาธารณะ **ไม่ใช่เสียงเกษตรกรที่ผู้ใช้ส่งมา และยังไม่ได้วัดความแม่นยำกับภาษาอีสานภาคสนาม** การทำงานของ ASR จริงและการประเมินความแม่นยำภาคสนามเป็นคนละเรื่อง ผลครั้งแรกอยู่ใน `data/asr-smoke-result.json`
 
-ผ่านการ build TypeScript/Vite, backend 26 กรณี และ browser 7 กรณี (6 กรณี workflow/upload + 1 กรณี MediaRecorder; ข้ามการทดสอบ timer ซ้ำบน mobile 1 กรณี) ใช้ Chromium/Edge ที่ขนาด 1440×1000 กับมือถือจำลองตาม iPhone 13 device profile การทดสอบครอบคลุม:
+ผ่านการ build TypeScript/Vite, backend 31 กรณี และ browser เดิม 7 กรณี (6 กรณี workflow/upload + 1 กรณี MediaRecorder; ข้ามการทดสอบ timer ซ้ำบน mobile 1 กรณี) พร้อม monitor เพิ่ม 5 กรณีบน desktop/mobile ใช้ Chromium/Edge ที่ขนาด 1440×1000 กับมือถือจำลองตาม iPhone 13 device profile การทดสอบครอบคลุม:
 
 - เดินครบ 4 ขั้น ย้อนกลับไม่เสียข้อความ/ค่าที่แก้ ยืนยันแล้วเปิดประวัติหลังรีเฟรชได้
 - ปริมาณศูนย์/ติดลบ/ชนิดไม่ถูกต้อง หน่วยผิด ข้อมูลขาด กระสอบและจุดรับ
@@ -173,7 +175,7 @@ FFmpeg ตรวจเนื้อหาและแปลงไฟล์จร�
 ## รันทดสอบซ้ำ
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests/test_backend.py -q
+.\.venv\Scripts\python.exe -m pytest tests/test_backend.py tests/test_monitoring.py -q
 npm.cmd run build
 # เริ่ม backend และ ASR ก่อน แล้วทดสอบใน Edge ที่ติดตั้งไว้
 npm.cmd run test:e2e

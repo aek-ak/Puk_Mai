@@ -88,10 +88,13 @@ curl -F "file=@recording.wav" http://127.0.0.1:8000/api/transcribe
 ## Worker contract
 
 - `GET /health` คืน `status`, `provider`, `model_id`, `device`, `error`
+- เพิ่ม `runtime` สำหรับ monitor: CPU/RAM (เฉพาะ worker), PID, uptime, ตัวนับคำขอ, จำนวนงานที่กำลังทำ และระยะเวลา/ผลลัพธ์ 8 งานล่าสุด ไม่รวมเสียง ข้อความ หรือคีย์
 - `POST /transcribe` รับ multipart `file`; คืนข้อความและ metadata จริงเหมือนเว็บ แต่ไม่มี `transcript_id` เพราะ receipt อยู่ที่เว็บ backend
 - `processing_ms` วัดรอบประมวลผลใน worker รวม normalize และ inference ไม่รวมการโหลดโมเดลหรือเครือข่ายจาก browser
 - โหลดโมเดลหนึ่งครั้งต่อ process และอนุญาต inference ทีละงาน งานซ้อนคืน 429
 - ใช้ `--workers 1` เพื่อหลีกเลี่ยงโหลด checkpoint หลายชุด
+
+`GET /api/health` ของเว็บส่ง `asr.runtime` จาก worker และ `text.runtime` ที่นับการเรียก Typhoon Text API ใน backend หาก worker รุ่นเดิมยังไม่มี runtime หน้า monitor จะแจ้งว่ายังไม่มีข้อมูล ต้องเริ่ม worker รุ่นใหม่เพื่อใช้ telemetry ตัวนับทั้งหมดเริ่มใหม่หลัง restart และไม่ใช่ประวัติถาวร
 
 ## Error
 
