@@ -1,99 +1,97 @@
-# การทดสอบและผลตรวจจริง
+# ผลทดสอบและข้อจำกัด
 
-## สรุปรอบตรวจ 15 ตุลาคม 2569
+ตรวจรอบขยาย ICS วันที่ 22 ตุลาคม 2026 บน Windows / Python 3.13 / Edge Chromium บริการเว็บ localhost:8000 และ local Isan worker :8001 ผลด้านล่างแยกทดสอบโมเดลจริงออกจากการจำลอง transport สำหรับทดสอบ UX
 
-| ส่วน | ผล |
-|---|---|
-| TypeScript + Vite build | ผ่าน |
-| Backend pytest | 31 กรณีผ่าน รวม monitor lifecycle และ API telemetry |
-| Browser workflow/error/upload | 6 กรณีผ่านบน desktop และมือถือจำลอง |
-| MediaRecorder | 1 กรณีผ่าน; ข้ามการทดสอบ timer ซ้ำบน mobile |
-| ASR Isan Whisper | ถอดเสียงจริงผ่าน ทั้ง WAV และ WebM จาก MediaRecorder |
-| Text API | เรียกรุ่น `typhoon-v2.5-30b-a3b-instruct` จริงผ่าน 3 กรณี |
-| Runtime monitor | 5 browser tests ผ่านบน desktop/mobile; ข้ามการเรียกโมเดลซ้ำบน mobile 1 กรณี |
+## Automated tests
 
-รายงานนี้แยกผลที่เรียกโมเดลจริงจาก fixture ใน automated tests ไม่มีการนำข้อความตัวอย่างสำเร็จรูปไปแสดงเป็นผล ASR
-
-Monitor ตรวจงานจริงหลัง restart แล้ว: เห็น active ระหว่างถอดเสียงและตัวนับสำเร็จเพิ่มขึ้นหลังจบงาน พร้อมเวลา ASR ประมาณ 7.99 วินาทีและ Text probe 1.83 วินาที ทดสอบแจ้งข้อมูลเก่าเมื่ออ่านสถานะใหม่ไม่ได้ด้วย ตัวนับไม่รวมงานก่อน restart และตัวนับ Text วัดการเรียก API ไม่ใช่จำนวนประวัติที่เกษตรกรยืนยัน
-
-![Monitor หลังเรียกบริการจริง](../artifacts/monitor-real-requests.png)
-
-## ASR จริง
-
-ไฟล์ต้นทาง: [cv_test.wav ของโครงการ Typhoon](https://github.com/scb-10x/typhoon-asr/blob/main/examples/cv_test.wav)
-
-- โมเดล: `typhoon-ai/typhoon-isan-asr-whisper`
-- Revision: `e85580d4824d69cab069ec88008ded9e19ae06cd`
-- Provider: `local-huggingface`, device: `cpu`
-- เสียงยาว 6.91 วินาที ใช้เวลาใน worker ครั้งแรก 7,579 ms (ไม่รวมโหลดโมเดล/เครือข่าย)
-- ข้อความที่ได้: “และหลังจากนั้นเป็นเวลานาน เธอจึงสั่งซื้อผลิตภัณฑ์อีกอัน”
-- SHA-256 ของไฟล์: `8ce34bc3782ab62d712af903a1c0bc5872745ae860b1281b669a7d39e39a8d8e`
-
-นี่เป็นเสียงภาษาไทยสาธารณะ ไม่ใช่เสียงเกษตรกรอีสานภาคสนาม ยังไม่ได้วัด WER/CER หรือประเมินความแม่นยำบนชุดเสียงเกษตรจริง ไฟล์เสียงและ receipt ในเครื่องไม่ถูกอัปโหลดเข้า repo
-
-## Text API จริง
-
-| ข้อความ | สิ่งที่ตรวจได้ |
-|---|---|
-| ใส่น้ำหมักหอยเชอรี่ยี่สิบลิตร | รายการถูกต้อง ปริมาณ 20 หน่วยลิตร ไม่มีช่องขาด |
-| ใส่น้ำหมักหอยเชอรี่ | quantity/unit เป็น null และแจ้งช่องขาด |
-| เมื่อวานใส่น้ำหมักหอยเชอรี่ยี่สิบลิตรที่แปลงหนองน้ำ | แจ้งความขัดแย้งกับแปลงหน้าบ้าน/วันนี้ โดยไม่เปลี่ยนบริบทเอง |
-
-ใช้เวลาประมาณ 1.5–2.3 วินาทีต่อรายการในรอบตรวจจริง คำตอบบางครั้งส่ง optional collection เป็น null จึงรองรับเฉพาะการแปลง null → [] สำหรับ `conflicts` และ `item_candidates` พร้อม regression test ไม่มีการเติมปริมาณหรือข้อมูลที่หายไป
-
-## รัน automated tests
+- Backend: **47 ผ่าน** ครอบคลุม session/พื้นที่/สิทธิ์ version/idempotency workflow ปัจจัย รายการโปรด ข้อบกพร่อง คลัง ล็อต trace amendments และรายงาน ใช้ SQLite ชั่วคราว
+- Browser: **18 ผ่าน, 2 ข้ามโดยตั้งใจ** รวมเดสก์ท็อปและ viewport iPhone 13 Chromium ชุดบันทึกใหม่ 6 กรณี ×2 หน้าจอ และ monitor/MediaRecorder เดิม 6 ผ่าน อีก 2 ข้ามซ้ำ mobile เพราะงาน ASR จริงและ timer 30 วินาทีตรวจหนึ่งครั้งบนเดสก์ท็อป ไม่ใช่ Safari/iPhone จริง
+- `npm run build` ผ่าน TypeScript และ Vite
+- มี Starlette TestClient deprecation warning เรื่อง httpx แต่ไม่ใช่ test failure
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests/test_backend.py tests/test_monitoring.py -q
+.\.venv\Scripts\python.exe -m pytest tests -q
 npm.cmd run build
-```
-
-Backend tests ใช้ SQLite ชั่วคราวและ fixture ของ upstream เพื่อทดสอบ error/validation โดยไม่ต้องมีคีย์จริงและไม่โหลดโมเดล ต้องมี FFmpeg สำหรับกรณีตรวจเสียง
-
-Browser tests ต้องมี backend และ Microsoft Edge ที่ติดตั้งไว้ แนะนำเริ่ม backend ทดสอบแยกจากข้อมูลใช้งานจริง:
-
-```powershell
-# รันใน terminal ใหม่ และหยุด backend เดิมบนพอร์ต 8000 ก่อน
-$env:DATABASE_PATH = 'data/e2e.sqlite3'
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
-```
-
-จากอีก terminal:
-
-```powershell
 npm.cmd run test:e2e
 ```
 
-กรณี fallback จำลองเฉพาะสถานะไม่มีคีย์และข้อผิดพลาดการตรวจ Text จึงรันได้ทั้งเครื่องที่มี/ไม่มีคีย์จริง ส่วนกรณี ASR ส่งเสียงเข้าโมเดลจริง ถ้าไม่มี fixture เสียงจะ skip อย่างชัดเจน ดาวน์โหลดจาก upstream ก่อนทดสอบ:
+Browser tests ใช้บริการที่รันอยู่และเพิ่มข้อมูลสาธิตลงฐานปัจจุบัน บางกรณีเรียก Text/ASR จริง ต้องมีคีย์และไฟล์เสียงสาธารณะ fixture ในเครื่อง:
 
 ```powershell
-New-Item -ItemType Directory -Path data/test-audio -Force
+New-Item -ItemType Directory -Force data/test-audio
 Invoke-WebRequest https://raw.githubusercontent.com/scb-10x/typhoon-asr/main/examples/cv_test.wav -OutFile data/test-audio/cv_test.wav
 ```
 
-MediaRecorder ใช้อุปกรณ์จำลองของ Chromium ป้อนไฟล์เสียงจริง จึงทดสอบ MIME/Blob/เริ่ม/หยุด/อัดใหม่/30 วินาทีได้ แต่ไม่ยืนยันว่าไมโครโฟนฮาร์ดแวร์ทุกเครื่องหรือ Safari ทำงานเหมือนกัน
+## ข้อกำหนด 12 เส้นทาง
 
-## Smoke tests ของโมเดลจริง
+| เส้นทาง | หลักฐานทดสอบ |
+|---|---|
+| 1 โปรด→ส่ง→ตรวจจบ | test_ics favorite_flow ตรวจครบสามบทบาท; browser กรอกจริงและพิจารณาผ่านสามหน้าจอ |
+| 2 ข้อเสนอ AI มาช้าไม่ทับ manual | browser หน่วง transport ให้แก้เป็น 27 ขณะรอผล 20 แล้วยังเป็น 27; แยกจากการวัดคุณภาพโมเดล |
+| 3 ชื่อกำกวมให้เลือก | server มี shared-alias guard แม้ LLM เลือกสูตรเอง; ทดสอบจริงปุ๋ยหมักได้สองตัวเลือก และมี regression test |
+| 4 คำขอปัจจัย/ข้อมูลเพิ่ม/อนุมัติ | test_ics input_request_more_info ตรวจคำขอ→reply→ทะเบียนใหม่และ notification |
+| 5 โปรดถูกระงับ | test_registry_ambiguity_and_favorites_follow_suspension ตรวจสถานะล่าสุดและบล็อกเลือกใช้ใหม่ |
+| 6 บันทึกสิ่งที่ใช้ไม่อนุมัติแล้ว | already_used=true บันทึกตามจริงพร้อม input_status flag ไม่มีการเปลี่ยนชื่อเป็นรายการอนุมัติ |
+| 7 ส่งกลับ แก้ ส่งใหม่ ประวัติ | ทดสอบ before/after 20→25 และครบ event chain; edit retry เดิมไม่เพิ่มเวอร์ชันซ้ำ |
+| 8 รับผลผลิต/ล็อต/ย้อนแปลง | แจ้ง 900 ชั่งจริงรวม 250 แบ่งกระสอบ จัดล็อต 180 เหลือ 70 ตรวจ trace สองทิศ |
+| 9 ปะปน/เกินยอด/พักล็อต | ทดสอบ Organic+T1 และเกินคงเหลือถูกปฏิเสธ ข้อบกพร่องเปิดทำให้ปิดล็อตไม่ได้; หลักฐาน→ผู้ตรวจ→ผู้จัดการ→ปลดพักก่อนปิด |
+| 10 API ไม่มีสิทธิ์ | farmer, technical, auditor, extension ข้ามพื้นที่ และ forged X-Role ถูกปฏิเสธ; production demo gate ปิดจริง |
+| 11 เน็ตหลุด/ส่งซ้ำ | browser offline→ส่ง→reload→online มีรายการเพิ่มหนึ่งเดียว; Blob เสียง/ข้อความคงอยู่หลัง reload; server key เดิม body ต่างถูกบล็อก |
+| 12 PDF/Excel ตรงฐาน | ตรวจ 4 รูปแบบ×2 format จาก test DB ปริมาณ 23.5 รหัสกระสอบ COMM-REPORT-01 และยอดจัด 50; อ่าน pypdf/XML ตรวจสิทธิ์ผู้ใช้ต่างราย และ render ตรวจภาษาไทย |
+
+เพิ่มเติม: backend ตรวจ batch atomic/ack ข้อแจ้งเตือน, registry scope/version, context ผิดรอบ, แก้ approved ไม่ได้ และ amendment ใหม่เปลี่ยนแปลงได้โดยไม่เขียนทับเดิม Browser ตรวจขอแก้ผ่านแบบฟอร์มจริงและการอัปโหลดเสียงรอบใหม่เพิกเฉย ASR เก่าที่ยังไม่เสร็จ
+
+## ASR จริง
+
+ไฟล์ [cv_test.wav จากโครงการ Typhoon](https://github.com/scb-10x/typhoon-asr/blob/main/examples/cv_test.wav) เป็นเสียงคนพูดภาษาไทยสาธารณะ ยาว **6.91 วินาที**
+
+SHA256: `8ce34bc3782ab62d712af903a1c0bc5872745ae860b1281b669a7d39e39a8d8e`
+
+| ทางเรียก | รุ่นที่ร้องขอจริง | ผล |
+|---|---|---|
+| เว็บ→worker local-huggingface CPU | typhoon-ai/typhoon-isan-asr-whisper | ผ่าน; รอบ smoke ล่าสุด worker 7,905 ms |
+| Typhoon hosted API โดยตรง | typhoon-isan-asr-realtime | HTTP 200; 1,025 ms รวม network |
+| adapter ของแอป→hosted ผ่าน TestClient และฐานแยก | typhoon-isan-asr-realtime | ผ่าน; 1,192 ms รวมคำขอ API |
+
+ทั้งสองรุ่นได้ข้อความ “และหลังจากนั้นเป็นเวลานาน เธอจึงสั่งซื้อผลิตภัณฑ์อีกอัน” เป็นผลที่ได้รับจริง ไม่ใช่ข้อความ mock เวลาที่วัดต่างเครื่อง/เส้นทางจึงไม่ใช้สรุป benchmark
+
+ตรวจ model discovery ของบัญชี GET /v1/models พบ hosted `typhoon-isan-asr-realtime` และเรียก transcription จริงผ่าน เอกสาร ASR ทั่วไปยังยกตัวอย่าง `typhoon-asr-realtime`; ไม่ใช้ชื่อทั่วไปมาอ้างเป็นรุ่น Isan
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/asr_smoke.py data/test-audio/cv_test.wav
-.\.venv\Scripts\python.exe scripts/text_smoke.py
 ```
 
-ASR ต้องมี worker พร้อมใช้งาน Text ต้องมีคีย์ใน server และอาจใช้โควตาของบัญชี โปรแกรม Text ทดสอบสร้าง draft เท่านั้น ไม่กดยืนยันสร้างประวัติ ผลบันทึกใน `data/` ซึ่งไม่เข้า Git
+สคริปต์เลือก session technical สาธิตก่อนเรียกเว็บ บันทึกผล/ชื่อรุ่น/hash ใน data/asr-smoke-result.json ไม่ใส่ไฟล์เสียง receipt ฐานข้อมูล หรือคีย์ใน Git
 
-## ประโยคให้ผู้ใช้ทดลอง
+**ยังไม่มีผลประเมินกับเสียงเกษตรกรอีสานภาคสนาม** ไม่ได้วัด WER/CER ไม่ได้ทดสอบ Safari หรือโทรศัพท์จริง การทดสอบ upload ใหม่/late AI ใน browser ใช้ response ควบคุมเพื่อพิสูจน์ race handling เท่านั้น ไม่ใช่หลักฐานคุณภาพของโมเดล ส่วน MediaRecorder ใช้ fake microphone ที่เล่นไฟล์เสียงจริงแล้วส่งเข้า ASR จริง
 
-เลือกแปลงหน้าบ้าน วันที่วันนี้ แล้วเปลี่ยนกิจกรรมให้ตรงกับแต่ละข้อ:
+## Text API จริง
 
-1. **ปลูก:** “มื้อนี้ปลูกถั่วเหลือง ใช้เมล็ดสิบกิโล”
-2. **ใส่ปุ๋ย/น้ำหมัก:** “ใส่น้ำหมักหอยเชอรี่ยี่สิบลิตร”
-3. **เก็บเกี่ยว:** “เก็บถั่วเหลืองได้ห้าร้อยกิโล”
-4. **ส่งผลผลิต:** “ส่งถั่วเหลืองสิบกระสอบ รวมสามร้อยกิโล ไปจุดรับผักไหม”
-5. **ข้อมูลขาดและขัดกัน:** เลือกใส่ปุ๋ย แล้วพูด “เมื่อวานใส่ปุ๋ยคอกที่แปลงหนองน้ำ” ต้องถามปริมาณ/หน่วยและให้ยืนยันบริบท
+โมเดล `typhoon-v2.5-30b-a3b-instruct` ทดสอบผ่านคีย์ใน server:
 
-เพิ่มกรณีเสียงเงียบ ไม่อนุญาตไมค์ ไฟล์เสีย เสียงเกิน 30 วินาที ใส่ปริมาณศูนย์ หน่วยลิตรในงานเก็บเกี่ยว และชื่อปัจจัยนอกบัญชี ตรวจว่าระบบแจ้งให้แก้หรือรอเจ้าหน้าที่ตามกติกา
+| ประโยค | ผลที่ตรวจจริง |
+|---|---|
+| มื้อนี้ใส่ปุ๋ยหมักยี่สิบโล | quantity 20, unit กิโลกรัม, item=null และมีสองสูตรให้เลือกหลัง guard |
+| ใส่น้ำหมักหอยเชอรี่ | quantity/unit เป็น null ไม่เติมค่าที่ไม่ได้พูด |
+| เมื่อวานใส่น้ำหมักหอยเชอรี่ยี่สิบลิตรที่แปลงหนองน้ำ | quantity 20 ลิตร แจ้งวันที่/แปลงขัดกับบริบทหน้าบ้านวันนี้ และไม่สลับบริบทเอง |
 
-## ยังไม่ได้ตรวจจริง
+การทดสอบครั้งแรกพบโมเดลเลือกปุ๋ยหมักสูตรหนึ่งให้เอง จึงเพิ่มการตรวจชื่อ/alias จากคำพูดโดย server และทดสอบจริงซ้ำจน item=null พร้อมสองตัวเลือก มี regression ที่จำลองโมเดลตอบสูตรผิดเพื่อป้องกันปัญหานี้กลับมา
 
-Isan Real-time/NeMo บน Linux, Docker build, CUDA inference, ไมโครโฟนฮาร์ดแวร์, Safari/iOS จริง, การใช้งานหลายคนพร้อมกัน และความแม่นยำภาษาอีสานในไร่ ไม่มีผลทดสอบที่รองรับการอ้างว่าใช้ production ได้ทันที
+โมเดลอาจยังผิดพลาดในคำอื่นได้ ข้อเสนอเป็นร่าง ต้องตรวจและยืนยันก่อนส่ง คำตอบผิด schema ปฏิเสธ ไม่สร้าง confidence percentage และไม่รับรองมาตรฐานด้วย AI
+
+## ตรวจรายงาน
+
+ไฟล์ตัวอย่างจาก test database อยู่ data/report-qa หลัง pytest ทดสอบรายงาน สร้าง PDF/Excel จริงทุกชนิด แยกจากข้อมูลที่เปิดในเว็บ
+
+- อ่าน PDF ด้วย pypdf ตรวจชื่อไทยและข้อมูล แล้ว render ด้วย PyMuPDF ดูหน้าเอกสารและการแบ่งหน้า
+- ฝัง Noto Sans Thai regular/semi-bold พร้อม HarfBuzz ตรวจสระ/วรรณยุกต์ ไม่ใช้ฟอนต์ระบบที่อาจไม่มีไทย
+- นำ XLSX เข้า spreadsheet renderer เพื่อตรวจ header/ตัวเลข/การ wrap; ตัวเลขเก็บเป็น numeric มี freeze/filter และป้องกันข้อความขึ้นต้นเป็น formula
+- audit PDF เก็บ before/after เต็ม แบ่งส่วนไม่ตัดข้อความ; Excel มีแผ่นรายละเอียดแบ่งส่วนให้อ่านได้ นอกเหนือจาก JSON ฉบับเต็มในตารางหลัก
+
+## สิ่งที่เป็นการสาธิตและข้อจำกัด
+
+บัญชี/พื้นที่/มาตรฐานแปลง/ทะเบียนตั้งต้นเป็นสมมุติ เกณฑ์ย้อนหลังและผลผลิตเป็นตัวอย่าง เปลี่ยนได้เฉพาะผู้จัดการพร้อม audit ไม่มีการรับรองหรือสร้างรหัสมาตรฐานจริง
+
+Production identity, HTTPS deployment, push notification, durable server job queue, malware scanning หลักฐาน, disaster-recovery drill และ load test ยังไม่ได้ทำ หลักฐานตรวจ signature/ขนาด/สิทธิ์ ไม่ได้อ้างว่าเป็นการตรวจมัลแวร์
+
+การเก็บออฟไลน์ทำหลังเคยเปิดออนไลน์ ข้อมูลในเครื่องไม่ตามไปอีกอุปกรณ์ เสียงไทยอ่านกลับขึ้นกับ voice ที่ติดตั้ง ถ้าไม่มีแจ้งบนหน้าจอ Docker/WSL/GPU เตรียมทางเลือกไว้แต่ยังไม่ยืนยันรันจริง คลังยังไม่รวมการขาย คืน ย้ายคลัง หรือแก้ไขธุรกรรมคลังที่ปิดแล้ว ล็อตรวมได้เฉพาะพื้นที่และมาตรฐานเดียวกัน

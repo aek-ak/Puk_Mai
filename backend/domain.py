@@ -20,13 +20,15 @@ class StrictModel(BaseModel):
 
 class Context(StrictModel):
     plot_id: str
+    cycle_id: str | None = None
     activity: Literal['plant', 'input', 'harvest', 'deliver']
     activity_date: date
 
     @field_validator('plot_id')
     @classmethod
     def valid_plot(cls, v):
-        if v not in [p['id'] for p in PLOTS]:
+        import re
+        if not re.fullmatch(r'plot-\d{2}', v):
             raise ValueError('ไม่พบแปลงนี้')
         return v
 
@@ -59,7 +61,7 @@ class Fields(StrictModel):
     @field_validator('unit')
     @classmethod
     def unit_name(cls, v):
-        aliases = {'กิโล': 'กิโลกรัม', 'กก.': 'กิโลกรัม', 'กก': 'กิโลกรัม', 'kg': 'กิโลกรัม', 'ล.': 'ลิตร'}
+        aliases = {'กิโล': 'กิโลกรัม', 'โล': 'กิโลกรัม', 'กก.': 'กิโลกรัม', 'กก': 'กิโลกรัม', 'kg': 'กิโลกรัม', 'ล.': 'ลิตร'}
         v = aliases.get(v, v)
         if v is not None and v not in UNITS:
             raise ValueError('หน่วยไม่ถูกต้อง')
@@ -96,12 +98,14 @@ def missing_fields(fields: Fields, activity: str, sacks_mentioned=False):
         missing.append('sacks')
     return missing
 
-def conflict_checks(raw: str, context: Context, extraction: Extraction):
+def conflict_checks(raw: str, context: Context, extraction: Extraction, registered_plots=None):
+    plots = registered_plots or PLOTS
     conflicts = list(extraction.conflicts)
-    for plot in PLOTS:
+    for plot in plots:
         if plot['id'] != context.plot_id and any(x in raw for x in [plot['name'], *plot['aliases']]):
             conflicts.append('คำพูดกล่าวถึง' + plot['name'] + ' ซึ่งต่างจากแปลงที่เลือก')
-    if extraction.mentioned_plot and extraction.mentioned_plot not in [context.plot_id, next(p['name'] for p in PLOTS if p['id'] == context.plot_id)]:
+    chosen = next((p for p in plots if p['id'] == context.plot_id), None)
+    if extraction.mentioned_plot and extraction.mentioned_plot not in [context.plot_id, chosen['name'] if chosen else None, *(chosen.get('aliases',[]) if chosen else [])]:
         conflicts.append('แปลงในคำพูดต่างจากแปลงที่เลือก')
     if extraction.mentioned_activity and extraction.mentioned_activity != context.activity:
         conflicts.append('งานในคำพูดต่างจากงานที่เลือก')

@@ -1,92 +1,87 @@
 # ติดตั้งและดูแลระบบ
 
-## เริ่มจากเครื่องใหม่
+## เริ่มและหยุด
 
-1. Clone repo แล้วติดตั้ง Node.js 20.19+/22.12+, Python 3.10–3.13 และ FFmpeg
-2. สร้าง `.venv` และติดตั้ง `requirements-whisper.txt` สำหรับ Windows
-3. รัน `npm ci` และ `npm run build`
-4. คัดลอก `.env.example` เป็น `.env` และใส่คีย์ที่ได้รับสิทธิ์ของตนเอง
-5. เริ่ม ASR พอร์ต 8001 และเว็บพอร์ต 8000 ตาม README
-6. เปิด `/dev` ตรวจว่า ASR เป็น ready และกด “ตรวจการเรียกจริง” ของ Text API
-
-ตัวอย่าง PowerShell:
+ทำตาม README สำหรับติดตั้งครั้งแรก เมื่อมี .venv, dependencies, .env และ build แล้ว:
 
 ```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-whisper.txt
-npm.cmd ci
-Copy-Item .env.example .env
 npm.cmd run build
 powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
-```
-
-คำสั่ง `Copy-Item` ใช้ตอนติดตั้งครั้งแรก อย่าเขียนทับ `.env` เดิมที่ตั้งค่าไว้แล้ว คำสั่งใน README มีวิธีแยกรันสอง terminal ด้วย
-
-## ตัวแปรตั้งค่า
-
-| ตัวแปร | ค่าเริ่มต้น/ตัวอย่าง | ความหมาย |
-|---|---|---|
-| `TYPHOON_API_KEY` | ว่างใน repo | secret สำหรับ Text API เท่านั้น |
-| `TYPHOON_TEXT_MODEL` | `typhoon-v2.5-30b-a3b-instruct` | รุ่นข้อความที่บัญชีเรียกได้ |
-| `ASR_SERVICE_URL` | `http://127.0.0.1:8001` | URL worker จากมุมมอง backend |
-| `ASR_MODEL_ID` | Isan Whisper ใน `.env.example` | รุ่นที่ worker โหลด |
-| `ASR_DEVICE` | `auto` | `cpu`, `cuda` หรือเลือกตาม PyTorch |
-| `HF_HOME` | `.cache/huggingface` | เก็บ checkpoint ที่ดาวน์โหลด |
-| `DATABASE_PATH` | `data/pukmai.sqlite3` | ฐานข้อมูลประวัติ |
-| `FFMPEG_PATH` | `ffmpeg` | ชื่อใน PATH หรือ path เต็มของ executable |
-
-แก้ `.env` แล้วต้องเริ่มบริการที่เกี่ยวข้องใหม่ อย่าตั้งคีย์ในตัวแปรชื่อขึ้นต้น `VITE_` หรือเขียนลง frontend
-
-## เปิด หยุด และเริ่มใหม่
-
-`scripts/start.ps1` เปิด CLI สองหน้าต่างให้เห็น log และกด **Ctrl+C** หยุดแต่ละบริการได้ หน้าต่างชื่อ `WEB :8000` คือเว็บ และ `ASR :8001` คือโมเดล หากมีบริการเบื้องหลังรันอยู่แล้ว ให้ใช้ `-Restart` เพื่อหยุดเฉพาะ process โครงการนี้แล้วเปิดใน CLI ใหม่ ตัวนับ monitor เริ่มใหม่หลัง restart
-
-```powershell
+# เริ่มใหม่ทั้งเว็บและ worker
 powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -Restart
-# หยุดทั้งหมด
+# หยุดทุกบริการของ checkout นี้
 powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
 # หยุดเฉพาะโมเดลเพื่อคืน RAM
 powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1 -Service asr
-# ดู PID ของบริการในโครงการนี้
+# ดู process ที่รัน
 .\.venv\Scripts\python.exe scripts/service_control.py status
 ```
 
-ตัว stop เลือกเฉพาะ uvicorn module ของ Pukmai ที่ working directory ตรงกับ checkout นี้ จึงไม่ใช้วิธีหยุด Python ทุกตัว เมื่อใช้ stop.ps1 หน้าต่าง CLI อาจยังเปิดอยู่แต่บริการหยุดแล้ว ใช้ `exit` ปิดหน้าต่างได้
+ค่าเริ่มต้นเปิด PowerShell CLI ให้เห็น log กด Ctrl+C ในแต่ละหน้าต่างได้ เมื่อ stop จากอีกหน้าต่าง console เดิมอาจยังเปิดอยู่ ใช้ exit ปิดได้ ตัวหยุดเลือกเฉพาะ uvicorn module ของโครงการนี้ที่ working directory ตรงกัน ไม่หยุด Python ของงานอื่น
 
-หากต้องการโหมดซ่อนหน้าต่าง ใช้ `scripts/start.ps1 -Background` ซึ่งเขียน log ไว้ใน `data/` สคริปต์ตรวจบริการเดิมก่อนเริ่มเพิ่ม และบันทึก PID ที่เริ่มในรอบนั้นใน `data/started-processes.json` โมเดลใช้เวลาดาวน์โหลด/โหลดในครั้งแรก เว็บใช้ส่วนกรอกเองได้ระหว่างรอ
+หากต้องการโหมดซ่อนหน้าต่างใช้ scripts/start.ps1 -Background log อยู่ data/*.out.log และ *.err.log ตัวนับ monitor เริ่มใหม่ทุกครั้งที่ restart ไม่ใช่ตัวนับสะสมถาวร
 
-## Monitor บริการที่รันอยู่
+แก้ frontend ให้ build ใหม่; แก้ Python หรือ .env ให้ restart เว็บ ถ้าไม่ต้องการโหลดโมเดลใหม่ให้หยุดเฉพาะเว็บแล้วรัน start.ps1 ซึ่งจะข้าม worker ที่พร้อมอยู่
 
-เปิด `http://127.0.0.1:8000/dev` แผง monitor อัปเดตทุก 3 วินาที แสดง CPU/RAM ของ process ตัวถอดเสียง, PID, ระยะเวลาตั้งแต่เปิดบริการ, งานที่กำลังทำ, จำนวนครั้งที่เรียก/สำเร็จ/ผิดพลาด และ 8 งานล่าสุดพร้อมระยะเวลาที่วัดจริง
+## ตั้งค่า
 
-CPU เป็นสัดส่วน CPU ของตัวถอดเสียงเมื่อเทียบกับ logical cores ทั้งเครื่อง ช่วงวัดอย่างน้อย 2 วินาที ไม่ใช่ CPU รวมของทุกโปรแกรม RAM คือ RSS ของ process ตัวถอดเสียง ไม่ใช่หน่วยความจำ GPU
+| ตัวแปร | ความหมาย |
+|---|---|
+| TYPHOON_API_KEY | คีย์ฝั่งเซิร์ฟเวอร์สำหรับ Text และ hosted ASR ถ้าเลือก hosted ห้ามใส่ใน VITE_ หรือ Git |
+| TYPHOON_TEXT_MODEL | ค่าเริ่มต้น typhoon-v2.5-30b-a3b-instruct |
+| ASR_PROVIDER | local (ค่าเริ่มต้น) หรือ hosted ไม่มี fallback เงียบ |
+| ASR_SERVICE_URL | local worker เช่น http://127.0.0.1:8001 |
+| ASR_MODEL_ID | local model; Windows ใช้ typhoon-ai/typhoon-isan-asr-whisper |
+| ASR_DEVICE | auto/cpu/cuda ตาม PyTorch ของ worker |
+| HF_HOME | cache โมเดล local |
+| DATABASE_PATH | ค่าเริ่มต้น data/pukmai.sqlite3 |
+| EVIDENCE_DIR | ค่าเริ่มต้น data/evidence |
+| DEMO_MODE | true สำหรับบัญชีสมมุติ; false ปิด demo login และ protected API จนเชื่อม identity provider จริง |
+| SESSION_SECURE | false เฉพาะ localhost HTTP; HTTPS ตั้ง true |
+| FFMPEG_PATH | ffmpeg หรือ absolute path ที่ติดตั้ง |
 
-Isan โหลดโมเดลไว้ใน RAM เพื่อรอรับเสียง การกดเริ่มอัดเพียงอย่างเดียวยังเก็บเสียงใน browser เมื่อกด “ตรวจข้อมูล” หรือ “ทดสอบเฉพาะ ASR” จึงส่งเสียงไป worker พอร์ต 8001 จากนั้นข้อความจะถูกส่งไป Text API เพื่อจัดช่องแบบฟอร์ม (ปุ่มทดสอบเฉพาะ ASR หยุดที่ข้อความ)
+ตั้ง hosted: ASR_PROVIDER=hosted ใช้ model ID typhoon-isan-asr-realtime ผ่าน https://api.opentyphoon.ai/v1/audio/transcriptions ตรวจรายการโมเดลของบัญชีและเรียกจริงผ่านเมื่อ 22 ต.ค. 2026 สิทธิ์และโควตาบัญชีอาจเปลี่ยนได้ หากเดิมมี worker local ให้หยุดแยกด้วย stop.ps1 -Service asr; start แบบ hosted จะไม่เปิด worker ใหม่
 
-ตัว Text API เป็นบริการภายนอก จึงแสดงจำนวนคำขอและระยะเวลาที่ backend วัดได้ โดยไม่อ้าง CPU/RAM ของเครื่องผู้ให้บริการ การกด “ตรวจการเรียกจริง” ก็นับเป็นคำขอ Text ด้วย สถานะสำเร็จของตัวนับ Text หมายถึงได้รับคำตอบ API สำเร็จ ส่วน schema ยังถูกตรวจต่อก่อนนำไปใช้
+เอกสารผู้ให้บริการ: [ASR API](https://docs.opentyphoon.ai/en/asr/), [Models](https://docs.opentyphoon.ai/en/models/), [Isan Whisper checkpoint](https://huggingface.co/typhoon-ai/typhoon-isan-asr-whisper) รายการรุ่นในเอกสารทั่วไปอาจไม่ตรงสิทธิ์บัญชี จึงต้องทดสอบรุ่นที่ร้องขอจริง ไม่ใช้รุ่นทั่วไปแล้วติดป้าย Isan
 
-ตัวนับและเหตุการณ์เก็บในหน่วยความจำ เริ่มใหม่เมื่อ restart ไม่ได้นับย้อนจากประวัติก่อนติดตั้ง monitor และไม่เก็บเสียง ข้อความ prompt/response คีย์ หรือเนื้อหาข้อผิดพลาด หาก backend ติดต่อไม่ได้ หน้าเว็บเตือนว่าค่าที่เห็นเป็นข้อมูลเก่า
+## Monitor
 
-## CPU / GPU / Linux
+เปิด /dev โดยบัญชี technical-1 หรือปุ่มห้องทดลองของบัญชีที่บันทึกได้ สถานะดึงทุก 3 วินาที และเตือนข้อมูลเก่าเมื่อ backend ติดต่อไม่ได้
 
-- รอบที่ตรวจจริงใช้ Windows + PyTorch CPU + Isan Whisper โมเดลโหลดครั้งเดียวแล้วใช้ซ้ำ
-- เครื่องที่มี NVIDIA GPU ต้องติดตั้ง PyTorch แบบ CUDA ที่เข้ากับ driver แล้วตรวจ `torch.cuda.is_available()` ก่อนตั้ง `cuda` หรือ `auto`
-- `compose.yaml` เตรียม Linux/NeMo สำหรับ Isan Real-time ใช้ `docker compose up --build -d asr` หลังหยุด worker เดิมบนพอร์ต 8001
-- Docker/GPU และ WSL ยังไม่ได้ตรวจรันจริงในรอบนี้ อย่าถือว่าสำเร็จจน `/health` เป็น ready และทดสอบไฟล์เสียงจริงผ่าน
-- ย้าย ASR ไปเครื่องอื่นได้โดยตั้ง `ASR_SERVICE_URL` ให้ชี้ worker contract เดิม ไม่ต้องคัดลอกคีย์ Typhoon ไปที่เครื่อง ASR
+local: CPU เป็นสัดส่วน process worker เทียบ logical cores ทั้งเครื่อง ช่วงวัดอย่างน้อย 2 วินาที RAM คือ RSS ไม่ใช่ VRAM; มี PID จำนวนคำขอ active/success/error และเวลา 8 งานล่าสุด โมเดลโหลดไว้รอใน RAM แต่ inference ทำเฉพาะเมื่อส่งเสียง
 
-## สำรองและย้ายข้อมูล
+hosted: แสดง provider/model และจำนวน/เวลาคำขอที่ backend วัด ไม่มี CPU/RAM ฝั่งผู้ให้บริการ Text API ก็เช่นกัน ready ต้องเกิดหลังคำขอจริงสำเร็จ การมีคีย์หรือพบ model ID อย่างเดียวไม่พอ
 
-ปิดเว็บ backend ก่อนคัดลอกฐานข้อมูล เพื่อหลีกเลี่ยงการคัดลอกไม่ครบขณะ SQLite ใช้ WAL คัดลอก `data/` ไปยังที่สำรองที่เข้าถึงได้เฉพาะผู้ดูแล แล้วเปิด backend ใหม่ ไม่ต้องสำรองโมเดลหากยอมดาวน์โหลดใหม่ได้
+หน้าเกษตรกรหยุดอัดแล้วส่งถอดเสียงทันที จากนั้นเรียก Text; ห้องทดลองมีปุ่ม ASR แยกและตรวจ Text แยก ไม่สร้างข้อความชั่วคราวแบบ streaming
 
-หากต้องสำรองขณะระบบเปิดอยู่ ให้ใช้ SQLite backup API แทนการคัดลอกเฉพาะ `.sqlite3` โดยตรง การนำขึ้น repo ไม่ใช่การสำรองข้อมูลเกษตรกร
+## ฐานข้อมูลและหลักฐาน
 
-เมื่อย้ายเครื่อง ให้ตั้ง `DATABASE_PATH` ไปยังฐานข้อมูลที่สำรอง กำหนด `.env` ใหม่แยกต่างหาก แล้วตรวจประวัติและเวลาไทยหลังเริ่มระบบ
+เริ่ม server ครั้งแรกเพิ่มตาราง ICS และ seed ที่ยังไม่มี ไม่ลบตาราง/ประวัติเดิม seed ไม่เขียนทับการแก้ทะเบียนของผู้จัดการ ทดสอบ browser จะเพิ่มข้อมูลสาธิตในฐานปัจจุบัน ส่วน pytest backend ใช้ฐานชั่วคราว
 
-## ข้อมูลที่ไม่อยู่ใน Git
+สำรอง SQLite ผ่าน backup API หากยังเปิดระบบอยู่ หรือปิดเว็บก่อนสำรอง data/ ทั้งฐานข้อมูลและหลักฐาน Git ไม่ใช่ backup ของข้อมูลจริง:
 
-`.env`, virtual environment, dependencies, build output, cache โมเดล, `data/` (ฐานข้อมูล เสียง และ log), test artifacts ชั่วคราว และไฟล์ JAR เดิมที่ไม่เกี่ยวข้องถูกยกเว้น มีเพียง `.env.example` ที่คีย์ว่างและภาพ UI สาธิตใน `artifacts/` สำหรับเอกสาร
+```powershell
+.\.venv\Scripts\python.exe scripts/backup.py
+```
 
-## ก่อนใช้หลายคนหรือเปิดอินเทอร์เน็ต
+สคริปต์อ่าน DATABASE_PATH ตาม .env แล้วใช้ SQLite backup API ให้รวมข้อมูลที่ยังอยู่ใน WAL เก็บสำเนาชื่อใหม่ใน data/backups ไม่เขียนทับของเดิม **สำรอง data/evidence แยกตอนหยุดเว็บ** หรือสำรอง EVIDENCE_DIR ที่ตั้งไว้ การ restore ทำตอนปิดเว็บและเก็บสำเนาของเดิมไว้ก่อน
 
-ปัจจุบัน bind localhost ไม่มีระบบบัญชีผู้ใช้ อย่าเปิดพอร์ตตรงออกอินเทอร์เน็ต ให้เพิ่ม authentication/authorization, HTTPS, ข้อจำกัด upload ที่ reverse proxy, rate limiting, การแบ่งสิทธิ์ข้อมูลแต่ละสมาชิก และนโยบายสำรอง/เก็บข้อมูลก่อนใช้งานจริง บนมือถือจริง microphone ต้องอยู่ใน secure context เช่น HTTPS
+## ร่างและไฟล์ออฟไลน์
+
+IndexedDB ใน browser profile เก็บข้อมูลตาม user ID รวม Blob เสียง หากล้าง site data หรือเปลี่ยนเครื่อง/โปรไฟล์ ร่างในเครื่องจะไม่ตามไป service worker เก็บเฉพาะ app shell/assets ไม่ cache API ที่มีข้อมูลส่วนตัว ต้องเคยเปิดออนไลน์สำเร็จก่อนเปิดซ้ำออฟไลน์
+
+คิวส่งเก็บ payload และ request ID ก่อนเรียก server เมื่อ online event กลับมาจะ retry ใช้ idempotency ของ server การ submit/approve/close ตรวจข้อมูลล่าสุดและ version ซ้ำเสมอ ถ้าทะเบียนถูกเปลี่ยนจะได้รับ conflict และต้องเลือกใหม่ ไม่ข้ามข้อผิดพลาดเพื่ออนุมัติเอง
+
+ร่าง AI/receipt ฝั่ง serverเก็บ 7 วัน เมื่อหมดอายุให้ส่งเสียงที่ยังเก็บในเครื่องหรือวิเคราะห์ข้อความใหม่ก่อนส่ง ข้อมูลที่ยืนยันแล้วเก็บ source/model/proposal ในกิจกรรมถาวร
+
+## รายงาน
+
+ฟอนต์ Noto Sans Thai พร้อม OFL รวมใน repo ถ้าไฟล์หายให้ติดตั้ง fonttools แล้วใช้ scripts/install_report_font.py ดึงจาก Google Fonts ทางการ เส้นทางนี้ไม่จำเป็นสำหรับการติดตั้งตามปกติ PDF ใช้ ReportLab+HarfBuzz; Excel ใช้ openpyxl
+
+รายงานทุกแบบมีป้ายตัวอย่างและกรองสิทธิ์ การดาวน์โหลดไม่แปลว่าอนุมัติหรือออกใบรับรองแล้ว ประวัติแก้ไขยาวจะเป็นหลายหน้า PDF และมีแผ่นรายละเอียดแยกส่วนใน Excel
+
+## ขอบเขตการรัน
+
+Windows/CPU/local Whisper และ hosted Isan API ทดสอบจริงแล้ว ส่วน compose.yaml/Dockerfile.asr สำหรับ Linux NeMo realtime มีไว้เป็นทางเลือก **ยังไม่ได้รันตรวจ Docker, WSL หรือ GPU** ไม่จำเป็นต้องใช้ Docker สำหรับเครื่อง Windows ที่เปิดอยู่ตอนนี้
+
+โหมด demo สำหรับเครื่องทดลอง ยังไม่มี production identity provider, HTTPS deployment, durable server job queue, การเก็บหลักฐานเข้าที่เก็บภายนอก, การรับรองจากหน่วยงานจริง หรือทดสอบโหลดจำนวนมาก คลังรองรับรับ/จัดสรร/ปิดล็อตและ trace แต่ยังไม่มีส่งขาย คืนสินค้า ย้ายคลัง หรือตัดสต็อกขาย

@@ -17,7 +17,9 @@ if ($Restart) {
 }
 New-Item -ItemType Directory -Path 'data' -Force | Out-Null
 $running = @()
-foreach ($service in @(@{ Port=8001; Module='backend.asr_service:app'; Name='asr'; Health='/health' }, @{ Port=8000; Module='backend.main:app'; Name='web'; Health='/api/bootstrap' })) {
+$hostedAsr = [bool](Select-String -LiteralPath '.env' -Pattern '^\s*ASR_PROVIDER\s*=\s*hosted\s*$' -Quiet)
+foreach ($service in @(@{ Port=8001; Module='backend.asr_service:app'; Name='asr'; Health='/health' }, @{ Port=8000; Module='backend.main:app'; Name='web'; Health='/api/health' })) {
+  if ($hostedAsr -and $service.Name -eq 'asr') { Write-Output 'Hosted Isan ASR selected; local model worker is not started.'; continue }
   $alreadyRunning = $false
   try { Invoke-RestMethod -Uri "http://127.0.0.1:$($service.Port)$($service.Health)" -TimeoutSec 2 | Out-Null; $alreadyRunning = $true } catch {}
   if ($alreadyRunning) { Write-Output "$($service.Name) already running. Use -Restart to move it into new consoles."; continue }

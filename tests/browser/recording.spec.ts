@@ -11,6 +11,12 @@ test.use({
     ],
   },
 });
+test.beforeEach(async ({ page }) => {
+  await page.request.post("/api/auth/demo-login", {
+    data: { user_id: "technical-1" },
+  });
+});
+
 test("MediaRecorder captures audio, stops, re-records and caps at 30 seconds", async ({
   page,
   context,
@@ -33,10 +39,14 @@ test("MediaRecorder captures audio, stops, re-records and caps at 30 seconds", a
   await page.getByRole("button", { name: "หยุดอัดเสียง" }).click();
   await expect(page.locator("audio")).toHaveAttribute("src", /^blob:/);
   const firstUrl = await page.locator("audio").getAttribute("src");
-  await page.getByRole('button', { name: 'ทดสอบเฉพาะ ASR' }).click();
-  await expect(page.getByRole('heading', { name: 'ข้อความถอดเสียงต้นฉบับ' })).toBeVisible({ timeout: 45000 });
+  await page.getByRole("button", { name: "ทดสอบเฉพาะ ASR" }).click();
+  await expect(
+    page.getByRole("heading", { name: "ข้อความถอดเสียงต้นฉบับ" }),
+  ).toBeVisible({ timeout: 45000 });
   await page.getByRole("button", { name: "อัดเสียงใหม่" }).click();
-  await expect(page.getByRole('button', { name: 'หยุดอัดเสียง' })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "หยุดอัดเสียง" }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "อัดเสียงใหม่" })).toBeVisible({
     timeout: 40000,
   });

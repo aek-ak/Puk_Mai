@@ -1,116 +1,110 @@
-# API สำหรับผู้พัฒนา
+# API และสิทธิ์
 
-เว็บ backend: `http://127.0.0.1:8000` — Swagger: `/docs`, schema: `/openapi.json`
+เอกสาร schema ปัจจุบันเปิดที่ `/docs` (FastAPI OpenAPI) ทุก protected API ต้องมี cookie `pukmai_session` จาก server ไม่ใช้ user/role header เพื่อให้สิทธิ์
 
-ASR worker: `http://127.0.0.1:8001` — Swagger: `/docs`
+## Session สาธิต
 
-ระบบนี้ยังไม่มี authentication ให้ใช้เฉพาะเครื่องทดสอบ/เครือข่ายส่วนตัวที่ควบคุมได้ การนำไปใช้ร่วมกันหลายคนต้องเพิ่มการยืนยันตัวตนและสิทธิ์ข้อมูลก่อน
-
-## Endpoint ของเว็บ
-
-| Method | Path | ใช้ทำอะไร |
-|---|---|---|
-| GET | `/api/bootstrap` | สมาชิก แปลง รอบผลิต รายการสาธิต วันนี้/เมื่อวานเวลาไทย |
-| GET | `/api/health` | สถานะ worker และสถานะการเรียก Text API ล่าสุด |
-| POST | `/api/check-text` | เรียก completion สั้นจริงเพื่อตรวจสิทธิ์ของรุ่นข้อความ |
-| POST | `/api/transcribe` | รับ multipart field `file` และส่งกลับ receipt ของผล ASR จริง |
-| POST | `/api/drafts` | เรียก Text API สร้างร่างจากข้อความหรือ transcript ID |
-| POST | `/api/drafts/manual` | สร้างร่างว่างสำหรับกรอกเอง ไม่อ้างว่าเป็นผล AI |
-| POST | `/api/records` | ตรวจและยืนยัน draft เป็นประวัติ |
-| GET | `/api/records` | ประวัติเรียงจากรายการบันทึกล่าสุด |
-
-### อัปโหลดเสียง
-
-```bash
-curl -F "file=@recording.wav" http://127.0.0.1:8000/api/transcribe
+```powershell
+$session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/auth/demo-login -ContentType application/json -Body '{"user_id":"farmer-1"}' -WebSession $session
+Invoke-RestMethod -Uri http://127.0.0.1:8000/api/workspace -WebSession $session
 ```
 
-คำตอบมี `transcript_id`, `text`, `provider`, `model_id`, `processing_ms`, `duration_seconds` ชื่อโมเดลที่ยอมรับคือ Isan Whisper หรือ Isan Real-time ตาม adapter นี้ ไม่มี hosted ASR ทั่วไปสวมชื่อ Isan
-
-รองรับเสียงไม่เกิน 12 MB และประมาณ 30 วินาที ตรวจทั้ง MIME และการถอดรหัสเนื้อหาไฟล์ ใช้ FFmpeg แปลงเป็น WAV mono PCM16 16 kHz เสียงที่เงียบมากหรือแปลงไม่ได้จะไม่ส่งเข้าโมเดล
-
-### สร้างร่างจากข้อความ
-
-ตัวอย่าง payload ต่อไปนี้เป็นข้อมูลสาธิต ไม่ใช่ผลเรียก API:
-
-```json
-{
-  "context": {
-    "plot_id": "plot-01",
-    "activity": "input",
-    "activity_date": "2026-10-15"
-  },
-  "text": "ใส่น้ำหมักหอยเชอรี่ยี่สิบลิตร",
-  "transcript_id": null
-}
-```
-
-เปลี่ยนวันที่ให้ตรงกับวันที่ทำงาน หากใช้เสียง ให้ส่ง `transcript_id` ที่ได้รับจาก `/api/transcribe` โดย server จะอ่านข้อความจาก receipt แทนการเชื่อถือ `text` ที่ client ส่งมา
-
-`activity`: `plant` = ปลูก, `input` = ปัจจัย, `harvest` = เก็บเกี่ยว, `deliver` = ส่งผลผลิต
-
-คำตอบ draft มี:
-
-- `id`, `context`, `fields` (`item`, `quantity`, `unit`, `sacks`, `destination`)
-- `source`: ข้อความต้นฉบับและข้อมูลผู้ถอดเสียง
-- `missing`: ช่องที่ยังต้องเติม รวม `weight_unit` เมื่อหน่วยไม่ใช่น้ำหนัก
-- `conflicts`: ข้อความแจ้งความแตกต่างที่ต้องยืนยัน
-- `item_candidates`, `sacks_mentioned`, `text_meta`
-
-กรอกเองใช้ payload แบบเดียวกันกับ `/api/drafts/manual` โดยไม่เรียก Typhoon Text API
-
-### ยืนยันบันทึก
-
-```json
-{
-  "draft_id": "ใส่-id-ที่ได้รับจริง",
-  "context": {
-    "plot_id": "plot-01",
-    "activity": "input",
-    "activity_date": "2026-10-15"
-  },
-  "fields": {
-    "item": "น้ำหมักหอยเชอรี่",
-    "quantity": 20,
-    "unit": "ลิตร",
-    "sacks": null,
-    "destination": null
-  },
-  "farmer_confirmed": true,
-  "conflict_confirmed": false
-}
-```
-
-ตั้ง `conflict_confirmed=true` หลังผู้ใช้ตรวจและยืนยันความแตกต่างจริงเท่านั้น backend ตรวจสถานะ draft เดิมด้วย ไม่เชื่อถือรายการ conflicts จาก client หากยืนยัน draft เดิมซ้ำจะคืน record เดิม
-
-หน่วยที่รองรับ: กิโลกรัม กรัม ตัน ลิตร มิลลิลิตร หน่วย alias บางคำ เช่น “กิโล” และ “กก.” จะปรับเป็น “กิโลกรัม” งานปลูก/เก็บเกี่ยว/ส่งผลผลิตต้องใช้หน่วยน้ำหนัก
-
-## Worker contract
-
-- `GET /health` คืน `status`, `provider`, `model_id`, `device`, `error`
-- เพิ่ม `runtime` สำหรับ monitor: CPU/RAM (เฉพาะ worker), PID, uptime, ตัวนับคำขอ, จำนวนงานที่กำลังทำ และระยะเวลา/ผลลัพธ์ 8 งานล่าสุด ไม่รวมเสียง ข้อความ หรือคีย์
-- `POST /transcribe` รับ multipart `file`; คืนข้อความและ metadata จริงเหมือนเว็บ แต่ไม่มี `transcript_id` เพราะ receipt อยู่ที่เว็บ backend
-- `processing_ms` วัดรอบประมวลผลใน worker รวม normalize และ inference ไม่รวมการโหลดโมเดลหรือเครือข่ายจาก browser
-- โหลดโมเดลหนึ่งครั้งต่อ process และอนุญาต inference ทีละงาน งานซ้อนคืน 429
-- ใช้ `--workers 1` เพื่อหลีกเลี่ยงโหลด checkpoint หลายชุด
-
-`GET /api/health` ของเว็บส่ง `asr.runtime` จาก worker และ `text.runtime` ที่นับการเรียก Typhoon Text API ใน backend หาก worker รุ่นเดิมยังไม่มี runtime หน้า monitor จะแจ้งว่ายังไม่มีข้อมูล ต้องเริ่ม worker รุ่นใหม่เพื่อใช้ telemetry ตัวนับทั้งหมดเริ่มใหม่หลัง restart และไม่ใช่ประวัติถาวร
-
-## Error
-
-ข้อผิดพลาดระดับ application ตอบเป็น `{"detail":"ข้อความภาษาไทย"}` โดยไม่ส่ง Authorization header หรือ body ของผู้ให้บริการกลับไป
-
-| HTTP | ตัวอย่าง |
+| Method/path | หน้าที่ / สิทธิ์ |
 |---|---|
-| 404 | ไม่พบ draft/receipt หรือหมดอายุ |
-| 408 | แปลงเสียงด้วย FFmpeg นานเกินกำหนด |
-| 409 | ยังไม่ยืนยันข้อมูลที่ขัดกัน |
-| 413 | ไฟล์ใหญ่เกิน 12 MB |
-| 415 | MIME ไม่รองรับ |
-| 422 | schema ผิด ข้อมูลไม่ครบ ปริมาณผิด เสียงเงียบ หรือไฟล์เสีย |
-| 429 | worker กำลังทำอีกงาน |
-| 502 | คำตอบ ASR/Text ไม่ครบหรือไม่ผ่าน schema |
-| 503 | ยังไม่ตั้งคีย์ โหลดโมเดลไม่พร้อม หรือผู้ให้บริการมีปัญหา |
-| 504 | รอ ASR เกิน 180 วินาที |
+| GET /api/auth/demo-accounts | บัญชีสมมุติ เฉพาะ demo mode |
+| POST /api/auth/demo-login | user_id → cookie session สาธิต |
+| POST /api/auth/logout / GET /api/me | ออกจากระบบ / session ปัจจุบัน |
+| GET /api/workspace | สมาชิก แปลง รอบ คนในพื้นที่ และเกณฑ์ ตามสิทธิ์ |
+| GET /api/bootstrap | บริบทสำหรับตัวทดลองเสียง |
+| GET /api/health | สถานะ/telemetry บริการ ไม่มีข้อมูลเกษตรกรหรือคีย์ |
 
-Text API timeout 45 วินาที browser เผื่อเวลารอประมาณ 55 วินาที ส่วนเสียง browser เผื่อ 195 วินาที ผู้ใช้ยังมี Blob เดิมในหน้าเพื่อส่งใหม่เมื่อผิดพลาด
+## ASR และข้อเสนอ AI
+
+| Method/path | ข้อมูล |
+|---|---|
+| POST /api/transcribe | multipart file; farmer/extension/technical; ตรวจเสียงจริง ไม่เกิน 30 วินาทีและ 12 MB |
+| POST /api/drafts | context + text หรือ transcript_id → Typhoon Text จริง |
+| POST /api/drafts/manual | context + text → ร่างที่ไม่ได้อ้าง AI |
+| POST /api/check-text | เรียก Text จริง ตรวจสถานะหลังสำเร็จ |
+
+transcript_id และ draft_id เป็นของ session user เท่านั้น เมื่อส่ง receipt ID ไม่เชื่อข้อความ/model ID ที่ client ส่งมาแทน ตอบ fields, source, conflicts, suggested_context, item_candidates, registry_candidates และ missing ค่าที่ไม่ทราบเป็น null
+
+## ทะเบียนและรายการโปรด
+
+- `GET /api/registry?q=&plot_id=&activity=input&include_unapproved=false&day=YYYY-MM-DD` activity รองรับ plant/input/deliver/all; ตอบ usable และ reasons ตามสถานะ วัน และขอบเขต
+- `POST /api/registry/{id}/decision` ผู้จัดการเท่านั้น รับ Command: version, action (edit/approve/needs_info/reject/suspend), reason, fields ที่อนุญาต
+- `GET /api/favorites?activity=all&plot_id=`; `POST /api/favorites {registry_id,replace_id?}`; `DELETE /api/favorites/{id}` farmer/extension ปักหมุดได้สูงสุด 3 รวมทุกหมวด
+- `GET /api/recent-inputs` ปัจจัยล่าสุดของผู้บันทึก ไม่เปลี่ยน favorites
+
+## กิจกรรม
+
+```json
+{
+  "context": {"plot_id":"plot-01","cycle_id":"cycle-01","activity":"input","activity_date":"2026-10-22"},
+  "fields": {"item":"น้ำหมักหอยเชอรี่","quantity":20,"unit":"ลิตร"},
+  "registry_id":"liq-01",
+  "registry_version":1,
+  "client_request_id":"generate-a-new-uuid",
+  "already_used":false,
+  "conflicts_confirmed":false,
+  "evidence":[]
+}
+```
+
+`POST /api/activities` สร้าง draft โดย farmer/extension ยังไม่ส่งหรืออนุมัติ หากเป็นเสียงส่ง draft_id และ draft_ids ของคำพูดแก้ไขด้วย เมื่อมี registry_id ใช้ชื่อจากทะเบียน ไม่เชื่อชื่อ client ที่ต่างกัน
+
+`GET /api/activities` กรอง member_id/plot_id/cycle_id/status/assigned_to ภายในสิทธิ์เท่านั้น
+
+`POST /api/activities/{id}/action` รับ:
+
+```json
+{"version":2,"action":"submit","reason":"","fields":{}}
+```
+
+| action | ผู้ทำ / เงื่อนไข |
+|---|---|
+| edit | farmer/extension เมื่อ draft หรือ returned; fields ซ้อน fields/context/registry_id/evidence/note; edit_request_id ใช้ retry อย่างปลอดภัย |
+| submit | farmer/extension เมื่อ draft/returned ตรวจความครบและทะเบียนล่าสุด |
+| complete | ทีมส่งเสริมผู้รับงาน เมื่อ submitted |
+| inspect | ผู้ตรวจผู้รับงาน เมื่อ extension_reviewed ต้องมีผลตรวจ |
+| approve | ผู้จัดการผู้รับงาน เมื่อ inspected มีเหตุผล และ fields.acknowledge_rules เมื่อมีข้อแจ้งเตือน |
+| return | เจ้าหน้าที่ผู้รับขั้นปัจจุบัน ต้องมีเหตุผล |
+| reassign | ผู้จัดการ มอบหมาย assignee_id ที่บทบาท/พื้นที่ตรงกับขั้น |
+
+`POST /api/activity-batches` entries:[{id,version}], action, reason, acknowledge_rules; สมาชิก แปลง รอบเดียวกันเท่านั้น transaction ทั้งชุด
+
+`POST /api/activities/{id}/amendments` fields, context (ไม่บังคับ), reason, client_request_id; ข้อมูลอนุมัติแล้วเท่านั้น → ผู้จัดการใช้ `POST /api/amendments/{id}/action` approve/reject หากอนุญาตสร้าง new_activity_id และ supersedes_id โดยไม่เขียนทับรายการเดิม
+
+## คำขอ ข้อบกพร่อง และหลักฐาน
+
+- `POST /api/input-requests`: name/category/formula/source/purpose/allowed_units/member_id/evidence/client_request_id
+- `POST /api/input-requests/{id}/action`: needs_info/review/approve/reject โดยผู้จัดการ; reply โดยผู้ขอ/ทีมส่งเสริม fields เติมสูตร แหล่งที่มา วัตถุประสงค์ หลักฐาน อนุมัติเชื่อม registry_id เดิมหรือสร้างใหม่พร้อม scope/valid_from/valid_until/conditions
+- `POST /api/nonconformities`: ผู้ตรวจ/ผู้จัดการ plot_id/cycle_id/activity_id?/description/assignee_id/due_date/hold_produce
+- `POST /api/nonconformities/{id}/action`: submit_evidence ผู้รับ→review ผู้ตรวจผู้รับ→close ผู้จัดการ; return พร้อมเหตุผลกลับผู้แก้ได้
+- `POST /api/evidence?member_id=` multipart file; PNG/JPEG/PDF ≤8 MB; `GET /api/evidence/{id}` ตรวจสิทธิ์ก่อนดาวน์โหลด
+
+## รับผลผลิตและล็อต
+
+- `POST /api/receiving`: warehouse เท่านั้น {harvest_id,warehouse,bags:[{code?,weight_kg}],client_request_id}; ไม่ใช้ยอดแจ้งเป็นยอดชั่งอัตโนมัติ
+- `GET /api/inventory`: warehouse/manager/auditor ตามพื้นที่; กระสอบ ยอดจัด/คงเหลือและเหตุพักล่าสุด
+- `POST /api/lots`: warehouse {name,allocations:[{bag_id,weight_kg}],client_request_id}; ห้ามยอดเกิน ปะปนมาตรฐาน หรือรวมข้ามพื้นที่
+- `POST /api/lots/{id}/close`: warehouse Command version/action=close; อ่านสถานะต้นทางล่าสุดและบล็อกเหตุพัก
+- `POST /api/receiving/{id}/release`: manager Command พร้อมเหตุผล หลังข้อแจ้งเตือน/งานค้าง/ข้อบกพร่องครบเงื่อนไข
+- `GET /api/lots/{id}/trace` / `GET /api/activities/{id}/trace`: trace ย้อน/เดินหน้า scoped
+
+## งาน ประวัติ และรายงาน
+
+`GET /api/tasks` ตอบ **object {tasks,counts}** งานผู้รับ/ผู้จัดการ/ผู้ตรวจภายนอกตามสิทธิ์ counts incomplete/waiting/returned/overdue/held
+
+`GET /api/work/{kind}` kind=input_request/nonconformity/receipt/lot/amendment; `GET /api/audit/{kind}/{id}`; `GET /api/notifications`; `POST /api/notifications/{id}/read`
+
+`POST /api/settings` manager version/reason/fields backdate_days หรือ yield_deviation_percent 0–1000 เป็นเกณฑ์สาธิต
+
+`GET /api/reports/{kind}.{format}` kind=activities/queue/lots/audit; format=pdf/xlsx; ตัวกรอง member_id/plot_id/cycle_id/status/assigned_to รายงานเป็นข้อมูลตามสิทธิ์ ไม่มีสิทธิ์ของ technical และ auditor เขียนข้อมูลไม่ได้
+
+Legacy `/api/records` เก็บไว้เข้ากันได้กับตัวทดลองเดิม การเขียนเชื่อมเข้าสู่ workflow ใหม่ ส่วน records ตารางเก่าอ่านได้พร้อม legacy=true ไม่ลบประวัติ
+
+## รหัสผิดพลาด
+
+401 session ขาด/หมดอายุ, 403 บทบาท/พื้นที่/ผู้รับผิด, 409 สถานะ/เวอร์ชัน/ยอดหรือ idempotency conflict, 422 ข้อมูลขาด/ผิดเงื่อนไข, 429 ASR busy, 502 ผลโมเดลผิด schema, 503 บริการ/production auth ยังไม่พร้อม, 504 timeout ข้อผิดพลาด upstream ไม่ส่งคีย์หรือ response ดิบถึง client

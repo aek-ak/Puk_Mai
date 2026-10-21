@@ -16,10 +16,11 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv('TYPHOON_API_KEY', raising=False)
     monkeypatch.setattr(main, 'text_monitor', RuntimeMonitor())
     with TestClient(main.app) as c:
+        c.post('/api/auth/demo-login',json={'user_id':'farmer-1'})
         yield c
 
 def context(activity='input'):
-    return {'plot_id': 'plot-01', 'activity': activity, 'activity_date': datetime.now(BKK).date().isoformat()}
+    return {'plot_id': 'plot-01', 'cycle_id':None, 'activity': activity, 'activity_date': datetime.now(BKK).date().isoformat()}
 
 def draft(client, activity='input', text='ใส่น้ำหมักหอยเชอรี่ยี่สิบลิตร'):
     r = client.post('/api/drafts/manual', json={'context': context(activity), 'text': text})
@@ -42,6 +43,7 @@ def test_sqlite_persistence_idempotency_and_status(client):
     assert client.post('/api/records', json=payload).json()['id'] == saved['id']
     # New application connection reads the on-disk DB, not a memory list.
     with TestClient(main.app) as other:
+        other.post('/api/auth/demo-login',json={'user_id':'farmer-1'})
         assert other.get('/api/records').json()[0]['id'] == saved['id']
 
 @pytest.mark.parametrize('quantity', [0, -1, True, 'ยี่สิบ'])
@@ -183,3 +185,29 @@ def test_health_forwards_worker_telemetry_and_counts_text_calls(client, monkeypa
     assert status['text']['runtime']['successes_total'] == 1
     assert status['text']['runtime']['active_requests'] == 0
     assert 'unit-test-monitoring-key' not in str(status)
+
+
+def test_hosted_isan_uses_exact_model_and_server_key(client,monkeypatch):
+    monkeypatch.setenv('ASR_PROVIDER','hosted');monkeypatch.setenv('TYPHOON_API_KEY','hosted-test-key')
+    monkeypatch.setattr(main,'hosted_asr_monitor',RuntimeMonitor())
+    original=httpx.AsyncClient
+    def handler(request):
+        assert request.url.path=='/v1/audio/transcriptions'
+        assert request.headers['Authorization']=='Bearer hosted-test-key'
+        assert b'typhoon-isan-asr-realtime' in request.content
+        return httpx.Response(200,json={'text':'มื้อนี้ใส่ปุ๋ย'})
+    monkeypatch.setattr(main.httpx,'AsyncClient',lambda **kwargs:original(transport=httpx.MockTransport(handler),**kwargs))
+    wav=io.BytesIO();sf.write(wav,np.sin(np.arange(16000)*.1)*.2,16000,format='WAV')
+    r=client.post('/api/transcribe',files={'file':('test.wav',wav.getvalue(),'audio/wav')})
+    assert r.status_code==200 and r.json()['model_id']=='typhoon-isan-asr-realtime'
+    assert r.json()['provider']=='Typhoon hosted API' and 'hosted-test-key' not in r.text
+    assert client.get('/api/health').json()['asr']['status']=='ready'
+
+
+def test_shared_alias_cannot_be_resolved_by_llm_guess(client,monkeypatch):
+    async def completion(*args,**kwargs):return json.dumps({'item':'ปุ๋ยหมักสูตรมูลสัตว์','quantity':20,'unit':'กิโลกรัม'}),10
+    monkeypatch.setattr(main,'text_completion',completion)
+    r=client.post('/api/drafts',json={'context':context(),'text':'มื้อนี้ใส่ปุ๋ยหมักยี่สิบโล'}).json()
+    assert r['fields']['item'] is None and len(r['registry_candidates'])==2
+    r=client.post('/api/drafts',json={'context':context(),'text':'ใส่ปุ๋ยหมักสูตรพืชยี่สิบโล'}).json()
+    assert r['fields']['item']=='ปุ๋ยหมักสูตรพืช' and len(r['registry_candidates'])==1

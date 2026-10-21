@@ -1,6 +1,12 @@
 import { test, expect } from "@playwright/test";
 import { existsSync } from "node:fs";
 
+test.beforeEach(async ({ page }) => {
+  await page.request.post("/api/auth/demo-login", {
+    data: { user_id: "technical-1" },
+  });
+});
+
 test("runtime monitor displays actual resources and usage on both screen sizes", async ({
   page,
 }, info) => {
