@@ -5,7 +5,7 @@
 ## Automated tests
 
 - Backend: **47 ผ่าน** ครอบคลุม session/พื้นที่/สิทธิ์ version/idempotency workflow ปัจจัย รายการโปรด ข้อบกพร่อง คลัง ล็อต trace amendments และรายงาน ใช้ SQLite ชั่วคราว
-- Browser: **18 ผ่าน, 2 ข้ามโดยตั้งใจ** รวมเดสก์ท็อปและ viewport iPhone 13 Chromium ชุดบันทึกใหม่ 6 กรณี ×2 หน้าจอ และ monitor/MediaRecorder เดิม 6 ผ่าน อีก 2 ข้ามซ้ำ mobile เพราะงาน ASR จริงและ timer 30 วินาทีตรวจหนึ่งครั้งบนเดสก์ท็อป ไม่ใช่ Safari/iPhone จริง
+- Browser: **20 ผ่าน, 2 ข้ามโดยตั้งใจ** รวมเดสก์ท็อปและ viewport iPhone 13 Chromium ชุดบันทึกใหม่ 6 กรณี ×2 หน้าจอ และ monitor/MediaRecorder และเปิดบัญชีเทคนิค 8 ผ่าน อีก 2 ข้ามซ้ำ mobile เพราะงาน ASR จริงและ timer 30 วินาทีตรวจหนึ่งครั้งบนเดสก์ท็อป ไม่ใช่ Safari/iPhone จริง
 - `npm run build` ผ่าน TypeScript และ Vite
 - มี Starlette TestClient deprecation warning เรื่อง httpx แต่ไม่ใช่ test failure
 

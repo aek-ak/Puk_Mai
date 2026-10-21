@@ -89,3 +89,15 @@ test("monitor warns when it cannot fetch fresh backend status", async ({
   });
   await expect(page.getByText("ข้อมูลเก่า", { exact: true })).toHaveCount(2);
 });
+
+test("choosing the technical demo account opens the monitor immediately", async ({
+  page,
+}) => {
+  await page.goto("/demo");
+  await page
+    .getByRole("button", { name: /ผู้ดูแลระบบสาธิต ผู้ดูแลเทคนิค/ })
+    .click();
+  await expect(
+    page.getByText("Monitor บริการที่กำลังรัน", { exact: true }),
+  ).toBeVisible();
+});

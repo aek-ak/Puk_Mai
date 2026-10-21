@@ -430,13 +430,7 @@ export default function LegacyApp() {
   const [health, setHealth] = useState<Health | null>(null);
   const [healthUpdatedAt, setHealthUpdatedAt] = useState<number | null>(null);
   const [healthUnavailable, setHealthUnavailable] = useState(false);
-  const [page, setPage] = useState(
-    location.pathname === "/dev"
-      ? "dev"
-      : location.pathname === "/history"
-        ? "history"
-        : "record",
-  );
+  const [page, setPage] = useState("dev");
   const [step, setStep] = useState(1);
   const [context, setContext] = useState<Context>({
     plot_id: "",
