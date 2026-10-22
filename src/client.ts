@@ -11,6 +11,12 @@ export async function api<T = any>(
   body?: unknown,
   options: RequestInit = {},
 ): Promise<T> {
+  if (body instanceof FormData) {
+    for (const value of body.values()) {
+      if (value instanceof Blob && value.size > 4 * 1024 * 1024)
+        throw new ApiError("ไฟล์ต้องไม่เกิน 4 MB กรุณาเลือกไฟล์ขนาดเล็กลง", 413);
+    }
+  }
   let response: Response;
   try {
     response = await fetch("/api" + path, {

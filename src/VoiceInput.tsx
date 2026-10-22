@@ -297,8 +297,8 @@ export default function VoiceInput({
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) {
-                  if (f.size > 12 * 1024 * 1024) {
-                    setError("ไฟล์เสียงต้องไม่เกิน 12 MB");
+                  if (f.size > 4 * 1024 * 1024) {
+                    setError("ไฟล์เสียงต้องไม่เกิน 4 MB");
                     return;
                   }
                   onBlob(f);

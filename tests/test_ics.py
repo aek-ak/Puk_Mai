@@ -8,6 +8,7 @@ from backend.domain import BKK
 
 @pytest.fixture
 def client(tmp_path,monkeypatch):
+    monkeypatch.delenv('DATABASE_URL',raising=False)
     monkeypatch.setattr(main,'DB_PATH',tmp_path/'ics.sqlite3')
     monkeypatch.setenv('DEMO_MODE','true')
     monkeypatch.setenv('EVIDENCE_DIR',str(tmp_path/'evidence'))

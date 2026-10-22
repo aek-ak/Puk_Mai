@@ -1,6 +1,8 @@
 # ผักไหมบันทึก · Pukmai Voice ICS
 
-เว็บต้นแบบภาษาไทยที่ทดลองได้ตั้งแต่เกษตรกรบันทึกกิจกรรม → ทีมส่งเสริมตรวจ → ผู้ตรวจ ICS → ผู้จัดการอนุมัติภายใน → ชั่งรับกระสอบ → จัดล็อตและตรวจย้อนกลับ ใช้ React/TypeScript, FastAPI และ SQLite
+เว็บต้นแบบภาษาไทยที่ทดลองได้ตั้งแต่เกษตรกรบันทึกกิจกรรม → ทีมส่งเสริมตรวจ → ผู้ตรวจ ICS → ผู้จัดการอนุมัติภายใน → ชั่งรับกระสอบ → จัดล็อตและตรวจย้อนกลับ ใช้ React/TypeScript, FastAPI และ SQLite ในเครื่อง / PostgreSQL บน cloud
+
+**เว็บสาธิตออนไลน์:** https://pukmai-voice-ics.vercel.app — Vercel + Neon แผน Free, hosted Isan ASR; [รายละเอียด deploy และข้อจำกัด](docs/DEPLOYMENT.md)
 
 **ข้อมูลสมาชิก แปลง ทะเบียน และอำนาจอนุมัติเป็นข้อมูลสาธิต ไม่ใช่ระบบออกใบรับรองภายนอก** การถอดเสียงและจัดข้อมูลเรียกโมเดลจริง ไม่มีข้อความ streaming ปลอม
 
@@ -87,6 +89,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
 PDF/Excel 4 แบบ: สมุดกิจกรรมรายแปลง คิวรอตรวจ ล็อต/ต้นทาง และประวัติแก้ไข กรองตามสิทธิ์และข้อมูลจริงใน SQLite ติดป้ายรายงานตัวอย่าง ใช้ Noto Sans Thai ฝังใน PDF
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest tests -q
 npm.cmd run build
 npm.cmd run test:e2e

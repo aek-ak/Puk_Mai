@@ -1,7 +1,6 @@
 import asyncio
 import json
 import os
-import sqlite3
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -20,6 +19,7 @@ from backend.domain import BKK, PLOTS, INPUTS, CROPS, DESTINATIONS, ACTIVITIES, 
 from backend.audio import read_upload, normalize
 from backend.monitoring import RuntimeMonitor
 from backend.grounding import normalized_name, spoken_input_name
+from backend.database import connect, PostgresConnection
 from backend.ics import ICS, ActivityInput, Command
 from backend.reports import report_router
 
@@ -35,19 +35,30 @@ hosted_asr_monitor = RuntimeMonitor()
 hosted_asr_state = {'status':'unverified','provider':'Typhoon hosted API','model_id':'typhoon-isan-asr-realtime','device':'hosted'}
 
 def db():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH, timeout=15)
-    connection.execute('PRAGMA journal_mode=WAL')
-    return connection
+    return connect(DB_PATH)
 
 ics = ICS(db)
 
 def init_db():
     with db() as c:
+        if isinstance(c, PostgresConnection):
+            def initialized():
+                return (c.execute("SELECT to_regclass('pukmai_schema')").fetchone()[0] is not None
+                        and c.execute('SELECT 1 FROM pukmai_schema WHERE version=1').fetchone() is not None)
+            if initialized():
+                return
+            c.execute('BEGIN IMMEDIATE')
+            if initialized():
+                return
         c.execute('CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT NOT NULL)')
         c.execute('CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT NOT NULL)')
         c.execute('CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, draft_id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL)')
+        if isinstance(c, PostgresConnection):
+            c.execute('CREATE TABLE IF NOT EXISTS ics_evidence_content (id TEXT PRIMARY KEY, content BYTEA NOT NULL)')
         ics.initialize(c)
+        if isinstance(c, PostgresConnection):
+            c.execute('CREATE TABLE IF NOT EXISTS pukmai_schema (version INTEGER PRIMARY KEY)')
+            c.execute('INSERT INTO pukmai_schema VALUES (1) ON CONFLICT DO NOTHING')
 
 def store(table, payload):
     ident = str(uuid.uuid4())

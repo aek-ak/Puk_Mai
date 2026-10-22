@@ -12,6 +12,7 @@ from backend.domain import BKK, Context, Fields, Extraction, conflict_checks
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    monkeypatch.delenv('DATABASE_URL', raising=False)
     monkeypatch.setattr(main, 'DB_PATH', tmp_path / 'test.sqlite3')
     monkeypatch.delenv('TYPHOON_API_KEY', raising=False)
     monkeypatch.setenv('ASR_PROVIDER', 'local')

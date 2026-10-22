@@ -10,13 +10,15 @@ flowchart LR
  L --> T[ต้นฉบับพร้อม provider/model จริง]
  T --> TXT[Typhoon Text API]
  TXT --> UI
- UI -->|ตรวจและยืนยัน| DB[(SQLite)]
+ UI -->|ตรวจและยืนยัน| DB[(SQLite local / PostgreSQL cloud)]
  DB --> EXT[ทีมส่งเสริม]
  EXT --> INS[ผู้ตรวจ ICS]
  INS --> MGR[ผู้จัดการอนุมัติภายใน]
  DB --> WH[ชั่งรับกระสอบ / จัดล็อต]
  WH --> TRACE[ย้อนกลับ + เดินหน้า + รายงาน]
 ```
+
+Vercel ให้บริการ frontend และ FastAPI function ใน deployment เดียว Neon PostgreSQL เก็บข้อมูลถาวรและหลักฐานขนาดเล็กของต้นแบบ ตรวจสิทธิ์ผ่าน API ก่อนอ่านไฟล์ ไม่มี SQLite fallback บน cloud ดู [deployment](DEPLOYMENT.md) สำหรับรายละเอียดและข้อจำกัด
 
 ## ไฟล์หลัก
 

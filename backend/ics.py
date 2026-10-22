@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse
 from pydantic import Field, field_validator
 from backend.demo import demo_data, ROLE_NAMES, STATUS_NAMES
 from backend.domain import BKK, Context, Fields, StrictModel, missing_fields, input_categories
+from backend.database import PostgresConnection
 
 def now(): return datetime.now(BKK).isoformat()
 def uid(): return str(uuid.uuid4())
@@ -814,22 +815,35 @@ class ICS:
         async def upload(file:UploadFile=File(...),member_id:str|None=None,user=auth):
             self.role(user,'farmer','extension','inspector','manager','warehouse')
             try:
-                data=await file.read(8*1024*1024+1)
-                if not data or len(data)>8*1024*1024:fail(422,'หลักฐานต้องไม่ว่างและไม่เกิน 8 MB')
+                limit_mb=4 if os.getenv('VERCEL') else 8
+                data=await file.read(limit_mb*1024*1024+1)
+                if not data or len(data)>limit_mb*1024*1024:fail(422,f'หลักฐานต้องไม่ว่างและไม่เกิน {limit_mb} MB')
                 mime=(file.content_type or '').split(';')[0]
                 signatures={'image/png':data.startswith(b'\x89PNG\r\n\x1a\n'),'image/jpeg':data.startswith(b'\xff\xd8\xff'),'application/pdf':data.startswith(b'%PDF-')}
                 if not signatures.get(mime):fail(415,'รับหลักฐานเป็นภาพ PNG/JPEG หรือ PDF ที่อ่านได้')
                 with self.transaction() as c:
                     member=self.get(c,'member',member_id or user.get('member_id') or '')
                     self.scope(user,{**member,'member_id':member['id']})
-                    ident=uid();folder=Path(os.getenv('EVIDENCE_DIR','data/evidence'));folder.mkdir(parents=True,exist_ok=True);path=folder/ident;path.write_bytes(data)
-                    obj={'id':ident,'name':Path(file.filename or 'หลักฐาน').name[:150],'mime':mime,'size':len(data),'sha256':hashlib.sha256(data).hexdigest(),'path':str(path.resolve()),'uploaded_by':user['id'],'member_id':member['id'],'area_id':member['area_id'],'created_at':now()}
+                    ident=uid();path=None
+                    if isinstance(c,PostgresConnection):
+                        # Small prototype evidence stays private and durable in
+                        # the same managed database, atomically with its audit.
+                        c.execute('INSERT INTO ics_evidence_content VALUES (?,?)',(ident,data))
+                    else:
+                        folder=Path(os.getenv('EVIDENCE_DIR','data/evidence'));folder.mkdir(parents=True,exist_ok=True);local_path=folder/ident;local_path.write_bytes(data);path=str(local_path.resolve())
+                    obj={'id':ident,'name':Path(file.filename or 'หลักฐาน').name[:150],'mime':mime,'size':len(data),'sha256':hashlib.sha256(data).hexdigest(),'path':path,'storage':'postgres' if path is None else 'local','uploaded_by':user['id'],'member_id':member['id'],'area_id':member['area_id'],'created_at':now()}
                     obj=self.put(c,'evidence',obj,user,'uploaded');return {k:v for k,v in obj.items() if k!='path'}
             finally:await file.close()
 
         @router.get('/evidence/{ident}')
         def evidence_download(ident:str,user=auth):
-            with self.db() as c:obj=self.get(c,'evidence',ident);self.scope(user,obj)
+            with self.db() as c:
+                obj=self.get(c,'evidence',ident);self.scope(user,obj)
+                if obj.get('storage')=='postgres':
+                    row=c.execute('SELECT content FROM ics_evidence_content WHERE id=?',(ident,)).fetchone()
+                    if not row:fail(404,'ไม่พบไฟล์หลักฐาน')
+                    from urllib.parse import quote
+                    return Response(content=bytes(row[0]),media_type=obj['mime'],headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(obj['name']),'Cache-Control':'private, no-store'})
             if not Path(obj['path']).is_file():fail(404,'ไม่พบไฟล์หลักฐาน')
             return FileResponse(obj['path'],media_type=obj['mime'],filename=obj['name'])
 
