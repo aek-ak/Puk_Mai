@@ -6,6 +6,12 @@
 
 ![หน้าล็อกอิน](artifacts/live-login-desktop.png)
 
+## Tech Stack
+
+**React 19 + TypeScript + Vite → FastAPI / Python 3.12 → Neon PostgreSQL** รัน frontend และ API บน Vercel ใช้ Typhoon API สำหรับ Isan ASR/จัดข้อมูล, Argon2id + session cookie + TOTP MFA สำหรับบัญชี, IndexedDB สำหรับร่าง และ ReportLab/openpyxl สำหรับ PDF/Excel
+
+ดู [Tech Stack ฉบับเต็ม พร้อมเวอร์ชัน แผนภาพ และไฟล์หลัก](docs/TECH_STACK.md)
+
 ## เปิดใช้งานครั้งแรก
 
 เจ้าของเปิดลิงก์ส่วนตัว ตั้งรหัสผ่านและ MFA เอง แล้วเพิ่มพื้นที่ สมาชิก แปลง รอบปลูก และทะเบียน ก่อนเชิญบัญชีตามบทบาท บัญชีผู้จัดการทั่วไปไม่มีสิทธิ์จัดการบัญชีโดยอัตโนมัติ ลิงก์เชิญใช้ครั้งเดียว อายุ 72 ชั่วโมง ผู้ดูแลส่งผ่านช่องทางส่วนตัว ระบบยังไม่ได้ส่งอีเมลเอง
