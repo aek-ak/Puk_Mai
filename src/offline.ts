@@ -16,10 +16,13 @@ export async function loadLocal<T>(key: string): Promise<T | undefined> {
   });
 }
 export async function saveLocal(key: string, value: unknown) {
+  return saveLocalEntries([[key, value]]);
+}
+export async function saveLocalEntries(entries: Array<[string, unknown]>) {
   const db = await database;
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction("state", "readwrite");
-    tx.objectStore("state").put(value, key);
+    for (const [key, value] of entries) tx.objectStore("state").put(value, key);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);

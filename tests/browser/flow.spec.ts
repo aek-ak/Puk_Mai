@@ -74,6 +74,7 @@ test("five jobs open speech directly and the microphone starts only on an explic
     await expect(page.getByRole("combobox")).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).micCalls)).toBe(0);
     await page.getByRole("button", { name: "ย้อนกลับ", exact: true }).click();
+    await expect(page.locator(".draft-resume")).toHaveCount(0);
   }
   await page.getByRole("button", { name: "ปลูก", exact: true }).click();
   await page.getByRole("button", { name: "กดเพื่อพูด", exact: true }).click();
@@ -81,6 +82,63 @@ test("five jobs open speech directly and the microphone starts only on an explic
     "ยังไม่ได้อนุญาตไมโครโฟน",
   );
   expect(await page.evaluate(() => (window as any).micCalls)).toBe(1);
+});
+
+test("new work never resumes another draft; only entered drafts appear and remain recoverable after reload", async ({
+  page,
+}) => {
+  await start(page, "ปลูก");
+  await alternatives(page);
+  await page.getByText("พิมพ์ประโยคแทนเสียง", { exact: true }).click();
+  await page
+    .getByLabel("ข้อความที่ต้องการให้ช่วยจัดข้อมูล")
+    .fill("ปลูกเมล็ดข้าวยี่สิบกิโลกรัม");
+  await page.getByRole("button", { name: "หน้าแรก", exact: true }).click();
+  await expect(page.locator(".draft-resume")).toBeVisible();
+  await page
+    .locator(".simple-home-actions")
+    .getByRole("button", { name: "ใส่ปุ๋ย", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "ใส่ปุ๋ย", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "กดเพื่อพูด", exact: true }),
+  ).toBeVisible();
+  await alternatives(page);
+  await page.getByText("พิมพ์ประโยคแทนเสียง", { exact: true }).click();
+  await expect(
+    page.getByLabel("ข้อความที่ต้องการให้ช่วยจัดข้อมูล"),
+  ).toHaveValue("");
+  await page
+    .getByLabel("ข้อความที่ต้องการให้ช่วยจัดข้อมูล")
+    .fill("ใส่ปุ๋ยคอกสามกิโลกรัม");
+  await page.getByRole("button", { name: "หน้าแรก", exact: true }).click();
+  await expect(page.locator(".draft-resume")).toContainText("มี 2 บันทึก");
+  await page
+    .locator(".simple-home-actions")
+    .getByRole("button", { name: "ส่งผลผลิต", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "ส่งผลผลิต", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "ย้อนกลับ", exact: true }).click();
+  await page.reload();
+  await expect(page.locator(".draft-resume")).toContainText("มี 2 บันทึก");
+  await page.locator(".draft-resume").click();
+  await expect(page.locator(".continue-work")).toHaveCount(2);
+  await page
+    .locator(".continue-work")
+    .filter({ hasText: "ปลูกเมล็ดข้าวยี่สิบกิโลกรัม" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "ปลูก", exact: true }),
+  ).toBeVisible();
+  await alternatives(page);
+  await page.getByText("พิมพ์ประโยคแทนเสียง", { exact: true }).click();
+  await expect(
+    page.getByLabel("ข้อความที่ต้องการให้ช่วยจัดข้อมูล"),
+  ).toHaveValue("ปลูกเมล็ดข้าวยี่สิบกิโลกรัม");
 });
 
 test("speech precedes plot selection, summary edits survive reload and one confirmation submits once", async ({

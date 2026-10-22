@@ -1,5 +1,45 @@
 type Row = Record<string, any>;
 
+// A chosen job, step, plot, cycle or suggested unit is not entered data.
+export function hasDraftContent(draft: Row | null | undefined) {
+  if (!draft) return false;
+  const text = (value: unknown) => typeof value === "string" && !!value.trim();
+  const entered = (value: unknown) =>
+    value !== null && value !== undefined && value !== "";
+  const fields = draft.fields || {};
+  const touched = draft.touched || {};
+  return !!(
+    draft.editing ||
+    draft.blob?.size > 0 ||
+    text(draft.capture?.text) ||
+    text(draft.voiceText?.raw) ||
+    text(draft.voiceText?.typed) ||
+    text(draft.proposal?.source?.text) ||
+    text(draft.note) ||
+    draft.evidence?.length ||
+    entered(fields.quantity) ||
+    entered(fields.sacks) ||
+    (text(fields.destination) &&
+      (touched.destination > 0 || (!draft.voiceFirst && !draft.quickStart))) ||
+    (text(fields.item) && (!draft.quickStart || touched.item > 0)) ||
+    (text(fields.unit) && touched.unit > 0)
+  );
+}
+
+export function unfinishedDrafts<T extends Row>(
+  active: T | null,
+  stored: T[],
+  excludedIds: string[] = [],
+) {
+  const seen = new Set(excludedIds);
+  return [...(active ? [active] : []), ...stored].filter((draft) => {
+    if (!draft.id || seen.has(draft.id) || !hasDraftContent(draft))
+      return false;
+    seen.add(draft.id);
+    return true;
+  });
+}
+
 export function sourceRecords<T extends Row>(
   activities: T[],
   activity: string,

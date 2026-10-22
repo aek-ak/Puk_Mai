@@ -32,7 +32,7 @@ import {
   Entity,
   Workspace,
 } from "./client";
-import { loadLocal, saveLocal, removeLocal } from "./offline";
+import { loadLocal, saveLocal, saveLocalEntries, removeLocal } from "./offline";
 import VoiceInput from "./VoiceInput";
 import VoiceFirstEntry, { CapturedSpeech } from "./VoiceFirstEntry";
 import {
@@ -40,6 +40,8 @@ import {
   initialGrowingContext,
   recordComplete,
   uniqueRegistryMatch,
+  hasDraftContent,
+  unfinishedDrafts,
 } from "./recordFlow";
 import WorkDetail from "./WorkDetail";
 
@@ -433,10 +435,14 @@ function AmendmentForm({
 export default function Farmer({ workspace, view, navigate, refresh }: Props) {
   const user = workspace.user,
     key = "draft:" + user.id,
+    storedDraftsKey = "drafts:" + user.id,
     outboxKey = "outbox:" + user.id;
   const [draft, setDraft] = useState<LocalDraft>(empty(workspace.today)),
     [loaded, setLoaded] = useState(false),
     [outbox, setOutbox] = useState<any[]>([]),
+    [storedDrafts, setStoredDrafts] = useState<LocalDraft[]>([]),
+    [resumeList, setResumeList] = useState(false),
+    [switchingDraft, setSwitchingDraft] = useState(false),
     [online, setOnline] = useState(navigator.onLine),
     [sending, setSending] = useState(false),
     [message, setMessage] = useState(""),
@@ -467,6 +473,9 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     syncing = useRef(false),
     choicesRequest = useRef(0),
     draftRef = useRef(draft);
+  const storedDraftsRef = useRef(storedDrafts),
+    switchingDraftRef = useRef(false);
+  storedDraftsRef.current = storedDrafts;
   const recordHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!draft.blob) {
@@ -582,20 +591,15 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
   };
   useEffect(() => {
     let active = true;
-    Promise.all([loadLocal<LocalDraft>(key), loadLocal<any[]>(outboxKey)])
-      .then(([d, o]) => {
+    Promise.all([
+      loadLocal<LocalDraft>(key),
+      loadLocal<any[]>(outboxKey),
+      loadLocal<LocalDraft[]>(storedDraftsKey),
+    ])
+      .then(([d, o, stored]) => {
         if (active) {
           if (d) {
-            const hasContent = !!(
-              d.editing ||
-              d.proposal ||
-              d.blob ||
-              d.voiceText?.raw ||
-              d.voiceText?.typed ||
-              d.fields.item ||
-              d.fields.quantity ||
-              d.fields.destination
-            );
+            const hasContent = hasDraftContent(d);
             setDraft({
               ...d,
               step:
@@ -609,6 +613,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
             dirty.current = d.touched || {};
           }
           setOutbox(o || []);
+          setStoredDrafts(stored || []);
           setLoaded(true);
         }
       })
@@ -813,6 +818,14 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
         list = list.filter((x) => x.id !== item.id);
         await saveLocal(outboxKey, list);
         setOutbox(list);
+        if (storedDraftsRef.current.some((d) => d.id === item.id)) {
+          const remainingDrafts = storedDraftsRef.current.filter(
+            (d) => d.id !== item.id,
+          );
+          await saveLocal(storedDraftsKey, remainingDrafts);
+          storedDraftsRef.current = remainingDrafts;
+          setStoredDrafts(remainingDrafts);
+        }
         if (draftRef.current.id === item.id) {
           setSaved(created);
           dirty.current = {};
@@ -1010,6 +1023,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     if (
       view === "record" &&
       draft.context.activity === "deliver" &&
+      (!draft.voiceFirst || draft.step === 4) &&
       !draft.fields.destination &&
       !dirty.current.destination &&
       entriesScope ===
@@ -1031,6 +1045,8 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     view,
     draft.context.activity,
     draft.fields.destination,
+    draft.voiceFirst,
+    draft.step,
     entries,
     entriesScope,
   ]);
@@ -1205,32 +1221,53 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     deliver: `ส่ง${crop} 80 กิโลกรัม ไปจุดรับผลผลิต`,
   };
   const speechExample = speechExamples[draft.context.activity];
-  const hasDraft = !!(
-    draft.editing ||
-    draft.blob ||
-    draft.voiceText?.typed ||
-    draft.fields.quantity ||
-    draft.fields.unit ||
-    draft.fields.destination ||
-    (draft.quickStart
-      ? Object.values(draft.touched).some((n) => n > 0)
-      : draft.fields.item ||
-        Object.values(draft.touched).some((n) => n > 0) ||
-        draft.proposal ||
-        draft.capture)
+  const pendingDrafts = unfinishedDrafts(
+    saved ? null : draft,
+    storedDrafts,
+    outbox.map((item) => item.id),
   );
+  const switchDraft = async (next: LocalDraft) => {
+    if (switchingDraftRef.current) return;
+    switchingDraftRef.current = true;
+    setSwitchingDraft(true);
+    try {
+      const library = unfinishedDrafts(
+        !saved ? draftRef.current : null,
+        storedDraftsRef.current,
+        outbox.map((item) => item.id),
+      ).filter((item) => item.id !== next.id);
+      // Save both in one transaction before changing the screen. An entered
+      // draft remains recoverable; an empty job never enters the library.
+      await saveLocalEntries([
+        [key, next],
+        [storedDraftsKey, library],
+      ]);
+      storedDraftsRef.current = library;
+      setStoredDrafts(library);
+      draftRef.current = next;
+      dirty.current = { ...next.touched };
+      setDraft(next);
+      setSaved(null);
+      setTarget(null);
+      setManualEntry(false);
+      setReviewEdit(null);
+      setMessage("");
+      setWorkList(null);
+      setResumeList(false);
+      setChoosingWork(false);
+      navigate("record");
+    } catch {
+      setMessage("เก็บบันทึกเดิมไม่สำเร็จ กรุณาลองอีกครั้ง ข้อมูลเดิมยังอยู่");
+    } finally {
+      switchingDraftRef.current = false;
+      setSwitchingDraft(false);
+    }
+  };
   const startWork = (
     activity: string,
     source?: Entity,
     inputKind?: LocalDraft["inputKind"],
   ) => {
-    if (!saved && hasDraft) {
-      setMessage("มีบันทึกที่ยังไม่ส่ง เก็บไว้ให้แล้ว กรุณาทำบันทึกนี้ต่อก่อน");
-      setWorkList(null);
-      setChoosingWork(false);
-      navigate("record");
-      return;
-    }
     const next = empty(workspace.today);
     next.voiceFirst = true;
     next.step = 0;
@@ -1252,16 +1289,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
         : "กิโลกรัม";
       next.quickStart = true;
     }
-    dirty.current = {};
-    setDraft(next);
-    setSaved(null);
-    setTarget(null);
-    setManualEntry(false);
-    setReviewEdit(null);
-    setMessage("");
-    setWorkList(null);
-    setChoosingWork(false);
-    navigate("record");
+    void switchDraft(next);
   };
   const supersededIds = new Set(
     activities.map((a) => a.supersedes_id).filter(Boolean),
@@ -1383,7 +1411,55 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
             </div>
             <Leaf size={58} strokeWidth={1} />
           </div>
-          {workList ? (
+          {resumeList ? (
+            <section
+              className="panel simple-work-list"
+              aria-label="บันทึกที่ค้างไว้"
+            >
+              <button
+                className="text-button"
+                onClick={() => setResumeList(false)}
+              >
+                <ArrowLeft size={22} /> กลับหน้าแรก
+              </button>
+              <h2>เลือกบันทึกที่ทำต่อ</h2>
+              {pendingDrafts.map((item) => (
+                <button
+                  className="continue-work"
+                  key={item.id}
+                  disabled={switchingDraft}
+                  onClick={() => void switchDraft(item)}
+                >
+                  <BookOpen size={28} />
+                  <span>
+                    <strong>
+                      {activityLabel(item.context.activity, item.inputKind)}
+                    </strong>
+                    <span>
+                      {item.fields.item ||
+                        item.capture?.text ||
+                        item.voiceText?.typed ||
+                        item.note ||
+                        "บันทึกเสียงและข้อมูลที่ใส่ไว้"}
+                    </span>
+                    {item.fields.quantity != null && (
+                      <small>
+                        {item.fields.quantity} {item.fields.unit}
+                      </small>
+                    )}
+                    <small>
+                      {
+                        workspace.plots.find(
+                          (p) => p.id === item.context.plot_id,
+                        )?.name
+                      }{" "}
+                      · {dayLabel(item.context.activity_date)}
+                    </small>
+                  </span>
+                </button>
+              ))}
+            </section>
+          ) : workList ? (
             <section className="panel simple-work-list">
               <button className="text-button" onClick={() => setWorkList(null)}>
                 <ArrowLeft size={22} /> กลับหน้าแรก
@@ -1457,19 +1533,24 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
             </section>
           ) : (
             <>
-              {hasDraft && !saved && (
+              {pendingDrafts.length > 0 && (
                 <button
                   className="draft-resume"
+                  disabled={switchingDraft}
                   onClick={() => {
-                    setSaved(null);
-                    setChoosingWork(false);
-                    navigate("record");
+                    if (pendingDrafts.length === 1)
+                      void switchDraft(pendingDrafts[0]);
+                    else setResumeList(true);
                   }}
                 >
                   <BookOpen size={26} />
                   <span>
                     <strong>ทำบันทึกที่ค้างไว้ต่อ</strong>
-                    <small>ข้อมูลเดิมยังอยู่ ไม่ต้องเริ่มใหม่</small>
+                    <small>
+                      {pendingDrafts.length > 1
+                        ? `มี ${pendingDrafts.length} บันทึกที่ใส่ข้อมูลไว้`
+                        : "ข้อมูลเดิมยังอยู่ ไม่ต้องเริ่มใหม่"}
+                    </small>
                   </span>
                   <ChevronRight size={24} />
                 </button>
@@ -1499,6 +1580,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                 ].map((work) => (
                   <button
                     key={work.label}
+                    disabled={switchingDraft}
                     onClick={() =>
                       startWork(
                         work.id,

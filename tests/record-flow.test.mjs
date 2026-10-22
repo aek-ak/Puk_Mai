@@ -16,10 +16,92 @@ const {
   recordComplete,
   uniqueRegistryMatch,
   sourceRecords,
+  hasDraftContent,
+  unfinishedDrafts,
 } = await import(
   "data:text/javascript;base64," + Buffer.from(compiled).toString("base64")
 );
 const day = "2026-10-23";
+
+test("choosing a job or automatic context, unit and destination never creates a resumable draft", () => {
+  const empty = {
+    id: "empty",
+    voiceFirst: true,
+    step: 0,
+    context: { activity: "deliver", plot_id: "p", cycle_id: "c" },
+    inputKind: "fertilizer",
+    fields: { unit: "กิโลกรัม", destination: "จุดรับที่ระบบเติม" },
+    touched: { plot_id: 1 },
+    evidence: [],
+    note: "",
+  };
+  assert.equal(hasDraftContent(empty), false);
+  assert.equal(hasDraftContent({ ...empty, step: 4 }), false);
+  assert.equal(
+    hasDraftContent({
+      ...empty,
+      blob: { size: 0 },
+      voiceText: { typed: "  ", raw: "" },
+      proposal: { id: "placeholder" },
+    }),
+    false,
+  );
+  assert.equal(
+    hasDraftContent({
+      ...empty,
+      quickStart: true,
+      fields: { item: "ถั่วเขียว", unit: "กิโลกรัม" },
+    }),
+    false,
+  );
+});
+
+test("entered data remains resumable even before complete or valid, while context-only choices do not", () => {
+  const base = { id: "draft", voiceFirst: true, fields: {}, touched: {} };
+  for (const patch of [
+    { fields: { quantity: 0 } },
+    { fields: { sacks: 0 } },
+    { fields: { item: "เมล็ดข้าว" } },
+    { fields: { unit: "ลิตร" }, touched: { unit: 1 } },
+    { fields: { destination: "จุดรับ" }, touched: { destination: 1 } },
+    { voiceText: { typed: "ใส่ปุ๋ย" } },
+    { capture: { text: "เก็บข้าว" } },
+    { proposal: { source: { text: "ส่งผลผลิต" } } },
+    { blob: { size: 12 } },
+    { evidence: ["proof"] },
+    { note: "ขอเจ้าหน้าที่ช่วยตรวจ" },
+  ])
+    assert.equal(hasDraftContent({ ...base, ...patch }), true);
+  assert.equal(
+    hasDraftContent({
+      ...base,
+      touched: { plot_id: 1, cycle_id: 1, activity_date: 1 },
+    }),
+    false,
+  );
+});
+
+test("starting a new job can preserve entered drafts without resuming them or listing empty, queued or duplicate drafts", () => {
+  const previous = {
+    id: "previous",
+    fields: { quantity: 12 },
+    context: { activity: "plant" },
+  };
+  const nextEmpty = { id: "new", fields: {}, context: { activity: "input" } };
+  const queued = { id: "queued", fields: { quantity: 8 } };
+  const library = unfinishedDrafts(
+    previous,
+    [{ ...previous, fields: { quantity: 3 } }, queued, nextEmpty],
+    ["queued"],
+  );
+  assert.deepEqual(library, [previous]);
+  assert.deepEqual(unfinishedDrafts(nextEmpty, library), [previous]);
+  const nextEntered = { ...nextEmpty, fields: { item: "ปุ๋ยคอก" } };
+  assert.deepEqual(
+    unfinishedDrafts(nextEntered, library).map((d) => d.id),
+    ["new", "previous"],
+  );
+});
 const cycle = {
   id: "cycle-a",
   plot_id: "plot-a",
