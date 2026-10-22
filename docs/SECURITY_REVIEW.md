@@ -66,3 +66,7 @@ Bandit รอบตรวจพบ 9 findings ที่ต้องพิจา�
 รหัสตัวเลข 6 หลักมีความเป็นไปได้เพียงหนึ่งล้านแบบ จึงอ่อนกว่ารหัสยาวและต่ำกว่าแนวทางความยาวที่ [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) แนะนำ Rate limit หรือ Argon2id ไม่ทำให้เทียบเท่ารหัสที่มี entropy สูง โดยเฉพาะกรณีฐาน hash รั่ว ไม่ควรอ้างว่า PIN นี้ผ่านมาตรฐานรหัสผ่านแข็งแรง
 
 เพิ่มความเข้มของ account-wide budget เป็น 5 ครั้งต่ออีเมลต่อ 15 นาที ผ่านฐานร่วมทุก instance (รวมการลอง MFA) และยังมี IP budget 30 ครั้งต่อ 10 นาที MFA ของผู้ดูแล, encrypted seed, session cookies และสิทธิ์ตาม role ยังคงอยู่ ผู้ใช้งานทั่วไปควรเปิด MFA ได้ในบัญชีของฉัน
+
+ผลตรวจเวอร์ชัน PIN (commit 08c4dbc): backend 73 ผ่านใน 11.06 วินาที, auth บน PostgreSQL QA 10 ผ่านใน 155.91 วินาที และ frontend build ผ่าน ตรวจ production config เป็น numeric 6 หลัก, activation ปฏิเสธรหัส 5/7 หลักและมีตัวอักษร, ลองบัญชีที่ไม่มีอยู่ 5 ครั้งได้ 401 และครั้งที่ 6 ได้ 429 พร้อม Retry-After ตรวจ UI จริง min/max/pattern/inputMode ตรงกันทั้งสองช่องและไม่พบ console error
+
+Deployment PIN: dpl_7wpSC2jL33GRtySfeP1WnabFBKdv; alias pukmai-voice-ics.vercel.app เปลี่ยนแล้ว ไม่มีการตั้งรหัสให้เจ้าของแทน ผู้ใช้กรอกรหัสและ MFA เองต่อในหน้าที่เปิดไว้ ภาพฟอร์มก่อนกรอกอยู่ artifacts/live-six-digit-activation.png
