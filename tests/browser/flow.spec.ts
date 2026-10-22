@@ -3,16 +3,74 @@ import { test, expect, type Page } from "@playwright/test";
 async function login(page: Page, user = "farmer-1") {
   await page.request.post("/api/auth/demo-login", { data: { user_id: user } });
 }
-async function details(page: Page) {
+async function details(page: Page, kind: "fertilizer" | "ferment" = "ferment") {
   await login(page);
   await page.goto("/record");
   await page.getByRole("button", { name: /แปลงหน้าบ้าน ถั่วเหลือง/ }).click();
   await page.getByRole("button", { name: "ไปต่อ", exact: true }).click();
+  await page
+    .getByRole("button", {
+      name: kind === "fertilizer" ? "ใส่ปุ๋ย" : "ใช้น้ำหมัก",
+      exact: true,
+    })
+    .click();
   await page.getByRole("button", { name: "ไปต่อ", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "ใส่รายละเอียด", exact: true }),
   ).toBeVisible();
+  await page.getByText("กรอกเอง / แก้รายละเอียด", { exact: true }).click();
+  await page
+    .getByText(
+      kind === "fertilizer"
+        ? "เลือกปุ๋ย / ค้นหารายการ"
+        : "เลือกน้ำหมัก / ค้นหารายการ",
+      { exact: true },
+    )
+    .click();
 }
+
+test("unregistered speech keeps its name and an uncertain correction clears the previous inferred name", async ({
+  page,
+}, info) => {
+  await details(page, "fertilizer");
+  await page.route("**/api/drafts", async (route) => {
+    const body = route.request().postDataJSON();
+    const response = await page.request.post("/api/drafts/manual", {
+      data: body,
+    });
+    expect(response.ok()).toBeTruthy();
+    const result = await response.json();
+    // Test UI application of the actual server grounding, with numeric
+    // extraction isolated from the external text model.
+    await route.fulfill({
+      json: {
+        ...result,
+        fields: { ...result.fields, quantity: 30, unit: "ลิตร" },
+      },
+    });
+  });
+  await page.getByText("พิมพ์ประโยคแทนเสียง", { exact: true }).click();
+  const text = page.getByLabel("ข้อความที่ต้องการให้ช่วยจัดข้อมูล");
+  await text.fill("ใช้ปุ๋ยน้ํามักหอยแครงสามสิบลิตร");
+  await page.getByRole("button", { name: "เสนอข้อมูลจากข้อความ" }).click();
+  const review = page.getByRole("region", { name: "ตรวจข้อมูลจากคำพูด" });
+  await expect(review).toContainText("ปุ๋ยน้ํามักหอยแครง");
+  await expect(review).not.toContainText("ปุ๋ยหมักสูตรมูลสัตว์");
+  await expect(review.getByRole("alert")).toContainText("คงชื่อตามคำพูดไว้");
+  await expect(page.getByLabel("รายการ", { exact: true })).toHaveValue(
+    "ปุ๋ยน้ํามักหอยแครง",
+  );
+  await page.screenshot({
+    path: `artifacts/spoken-name-${info.project.name}.png`,
+    fullPage: true,
+  });
+  await text.fill("สามสิบลิตร");
+  await page.getByRole("button", { name: "เสนอข้อมูลจากข้อความ" }).click();
+  await expect(review.getByRole("alert")).toContainText(
+    "ยังระบุชื่อจากคำพูดไม่ได้",
+  );
+  await expect(page.getByLabel("รายการ", { exact: true })).toHaveValue("");
+});
 
 test("four steps, manual fields, reload, actual submission and history", async ({
   page,
@@ -84,7 +142,7 @@ test("four steps, manual fields, reload, actual submission and history", async (
 test("late AI cannot overwrite a manual number and ambiguous formulas require choice", async ({
   page,
 }) => {
-  await details(page);
+  await details(page, "fertilizer");
   let complete!: () => void;
   const ready = new Promise<void>((r) => (complete = r));
   await page.route("**/api/drafts", async (route) => {
@@ -128,9 +186,182 @@ test("late AI cannot overwrite a manual number and ambiguous formulas require ch
     page.getByRole("button", { name: "ไปต่อ", exact: true }),
   ).toBeDisabled();
   await page.getByRole("button", { name: /^ปุ๋ยหมักสูตรพืช เศษพืช/ }).click();
+  await page
+    .getByRole("button", { name: "ใช้รายละเอียดจากคำพูด", exact: true })
+    .click();
+  await expect(page.getByLabel("ปริมาณ", { exact: true })).toHaveValue("20");
+  await expect(page.getByLabel("รายการ", { exact: true })).toHaveValue(
+    "ปุ๋ยหมักสูตรพืช",
+  );
   await expect(
     page.getByRole("button", { name: "ไปต่อ", exact: true }),
   ).toBeEnabled();
+});
+
+test("harvest has a clear label and speaking a unit correction preserves other details", async ({
+  page,
+}, info) => {
+  await login(page);
+  const workspace = await (await page.request.get("/api/workspace")).json();
+  const planted = await (
+    await page.request.post("/api/activities", {
+      data: {
+        client_request_id: crypto.randomUUID(),
+        context: {
+          plot_id: "plot-01",
+          cycle_id: "cycle-01",
+          activity: "plant",
+          activity_date: workspace.today,
+        },
+        fields: { item: "เมล็ดถั่วเหลือง", quantity: 20, unit: "กิโลกรัม" },
+      },
+    })
+  ).json();
+  expect(
+    (
+      await page.request.post(`/api/activities/${planted.id}/action`, {
+        data: { action: "submit", version: planted.version },
+      })
+    ).ok(),
+  ).toBeTruthy();
+  await page.goto("/");
+  await page
+    .locator(".simple-home-actions")
+    .getByRole("button", { name: /^เก็บเกี่ยว/ })
+    .click();
+  await page
+    .locator(".continue-work")
+    .filter({ hasText: "แปลงหน้าบ้าน" })
+    .click();
+  await page.getByText("กรอกเอง / แก้รายละเอียด", { exact: true }).click();
+  await expect(
+    page
+      .locator(".manual-entry")
+      .getByText("ผลผลิตที่เก็บเกี่ยว", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".registry-picker")).toHaveCount(0);
+  await page.getByLabel("ปริมาณ", { exact: true }).fill("8");
+  const contextBefore = await page.locator(".context-strip").textContent();
+  await page.route("**/api/drafts", async (route) => {
+    const body = route.request().postDataJSON();
+    await route.fulfill({
+      json: {
+        id: "unit-correction-fixture",
+        context: body.context,
+        fields: { item: "ข้าวหอมมะลิ", quantity: 80, unit: "กิโลกรัม" },
+        suggested_context: { activity_date: "2026-01-01", activity: "deliver" },
+        conflicts: ["วันที่ในคำพูดต่างจากวันที่เลือก"],
+        source: { text: body.text },
+        item_candidates: [],
+        registry_candidates: [],
+      },
+    });
+  });
+  await page.getByText("ตัวเลือกเพิ่มเติม", { exact: true }).click();
+  await page.getByLabel("เลือกช่องที่ต้องการพูดแก้").selectOption("unit");
+  await page.getByText("พิมพ์ประโยคแทนเสียง", { exact: true }).click();
+  await page
+    .getByLabel("ข้อความที่ต้องการให้ช่วยจัดข้อมูล")
+    .fill("แก้หน่วยเป็นกิโลกรัม");
+  await page.getByRole("button", { name: "เสนอข้อมูลจากข้อความ" }).click();
+  await expect(page.locator(".spoken-review")).toBeVisible();
+  await expect(page.getByLabel("รายการ", { exact: true })).toHaveValue(
+    "ถั่วเหลือง",
+  );
+  await expect(page.getByLabel("ปริมาณ", { exact: true })).toHaveValue("8");
+  await expect(page.getByLabel("หน่วย", { exact: true })).toHaveValue(
+    "กิโลกรัม",
+  );
+  await expect(page.locator(".context-strip")).toHaveText(contextBefore!);
+  await expect(page.getByText("ข้าวหอมมะลิ", { exact: false })).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBeTruthy();
+  expect(
+    await page
+      .getByLabel("ปริมาณ", { exact: true })
+      .evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+  ).toBeGreaterThanOrEqual(20);
+  await page.screenshot({
+    path: `artifacts/senior-record-${info.project.name}.png`,
+    fullPage: true,
+  });
+});
+
+test("care offers only planting, fertilizer and ferment and filters each choice", async ({
+  page,
+}, info) => {
+  await login(page);
+  await page.goto("/");
+  await page
+    .locator(".simple-home-actions")
+    .getByRole("button", { name: /^ปลูก/ })
+    .click();
+  await page.getByRole("button", { name: /แปลงหน้าบ้าน ถั่วเหลือง/ }).click();
+  await page.getByRole("button", { name: "ไปต่อ", exact: true }).click();
+  await expect(page.locator(".activity-card")).toHaveText([
+    "ปลูก",
+    "ใส่ปุ๋ย",
+    "ใช้น้ำหมัก",
+  ]);
+  await expect(
+    page.getByRole("button", { name: "เก็บเกี่ยว", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "ส่งผลผลิต", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "ใส่ปุ๋ย", exact: true }).click();
+  await page.screenshot({
+    path: `artifacts/care-choices-${info.project.name}.png`,
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "ไปต่อ", exact: true }).click();
+  await page.getByText("กรอกเอง / แก้รายละเอียด", { exact: true }).click();
+  await page.getByText("เลือกปุ๋ย / ค้นหารายการ", { exact: true }).click();
+  await expect(page.locator(".registry-results")).toContainText("ปุ๋ยคอก");
+  await expect(page.locator(".registry-results")).not.toContainText("น้ำหมัก");
+  await page.getByRole("button", { name: /^ปุ๋ยคอก มูลวัว/ }).click();
+  await page.getByLabel("ปริมาณ", { exact: true }).fill("20");
+  await page.getByRole("button", { name: "ย้อนกลับ", exact: true }).click();
+  await page.getByRole("button", { name: "ใช้น้ำหมัก", exact: true }).click();
+  await page.getByRole("button", { name: "ไปต่อ", exact: true }).click();
+  await expect(page.getByLabel("รายการ", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("ปริมาณ", { exact: true })).toHaveValue("");
+  await page.getByText("เลือกน้ำหมัก / ค้นหารายการ", { exact: true }).click();
+  await expect(page.locator(".registry-results")).toContainText(
+    "น้ำหมักหอยเชอรี่",
+  );
+  await expect(page.locator(".registry-results")).not.toContainText("ปุ๋ยคอก");
+  await page
+    .getByRole("button", { name: "ขอเพิ่มรายการในทะเบียน", exact: true })
+    .click();
+  await expect(
+    page.getByRole("combobox", { name: "ประเภท", exact: true }),
+  ).toHaveValue("ferment");
+  await expect(
+    page.getByRole("combobox", { name: "หน่วย", exact: true }),
+  ).toHaveValue("ลิตร");
+  await page.getByRole("button", { name: "กลับ", exact: true }).click();
+  await page.getByText("เลือกน้ำหมัก / ค้นหารายการ", { exact: true }).click();
+  await page.getByRole("button", { name: /^น้ำหมักหอยเชอรี่ หอย/ }).click();
+  await page.getByLabel("ปริมาณ", { exact: true }).fill("15");
+  await page.getByRole("button", { name: "ไปต่อ", exact: true }).click();
+  await expect(page.locator(".summary-grid")).toContainText("ใช้น้ำหมัก");
+  await page.getByRole("button", { name: "ยืนยันและส่ง", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "ส่งกิจกรรมเรียบร้อย" }),
+  ).toBeVisible();
+  const activities = await (await page.request.get("/api/activities")).json();
+  expect(
+    activities.some(
+      (a: any) =>
+        a.input_kind === "ferment" &&
+        a.fields.quantity === 15 &&
+        a.registry_id === "liq-01",
+    ),
+  ).toBeTruthy();
 });
 
 test("offline draft survives reload and outbox retries once without duplicates", async ({

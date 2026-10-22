@@ -24,6 +24,7 @@ flowchart LR
 |---|---|
 | src/main.tsx | entry และลงทะเบียน service worker |
 | src/App.tsx | demo login, session, เมนูแต่ละบทบาท, การแจ้งเตือน |
+| src/client.ts | API client, ชื่อกิจกรรมแยกปุ๋ย/น้ำหมัก และหน้าที่อนุญาตตามบทบาท |
 | src/Farmer.tsx | บันทึกสี่ขั้น ประวัติ รายการโปรด ร่างและคิวส่ง คำขอแก้ไข |
 | src/VoiceInput.tsx | MediaRecorder 30 วินาที, อัปโหลด, ASR→Text, ยกเลิกผลเก่า |
 | src/Staff.tsx | คิว ตัวกรอง สมาชิก รับผลผลิต ล็อต และรายงาน |

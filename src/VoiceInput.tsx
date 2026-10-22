@@ -12,6 +12,8 @@ import {
 import { api } from "./client";
 
 type Props = {
+  inputKind?: "fertilizer" | "ferment" | null;
+  example?: string;
   context: any;
   blob: Blob | null;
   onBlob: (blob: Blob | null) => void;
@@ -27,6 +29,8 @@ type Props = {
   onTextState?: (patch: Partial<{ raw: string; typed: string }>) => void;
 };
 export default function VoiceInput({
+  inputKind,
+  example = "ใส่น้ำหมักหอยเชอรี่ 20 ลิตร",
   context,
   blob,
   onBlob,
@@ -45,11 +49,15 @@ export default function VoiceInput({
     [typed, setTyped] = useState(textState?.typed || ""),
     [url, setUrl] = useState("");
   const recorder = useRef<MediaRecorder | null>(null),
+    section = useRef<HTMLElement | null>(null),
     stream = useRef<MediaStream | null>(null),
     sequence = useRef(0),
     controller = useRef<AbortController | null>(null),
     startedAt = useRef(0),
     opening = useRef(false);
+  useEffect(() => {
+    if (target) section.current?.scrollIntoView({ block: "start" });
+  }, [target]);
   const invalidate = () => {
     sequence.current++;
     controller.current?.abort();
@@ -122,7 +130,12 @@ export default function VoiceInput({
       setBusy("กำลังเสนอข้อมูล");
       const draft = await api(
         "/drafts",
-        { context, text, transcript_id: transcriptId },
+        {
+          context,
+          text,
+          transcript_id: transcriptId,
+          input_kind: context.activity === "input" ? inputKind || null : null,
+        },
         { signal: abort.signal },
       );
       if (seq !== sequence.current) return;
@@ -194,13 +207,13 @@ export default function VoiceInput({
     }
   };
   return (
-    <section className="voice-box" aria-label="พูดหรือพิมพ์เสริม">
+    <section ref={section} className="voice-box" aria-label="พูดหรือพิมพ์เสริม">
       <div className="voice-title">
         <Mic size={20} />
         <strong>
           {target
             ? `พูดแก้เฉพาะ${{ item: "รายการ", quantity: "ปริมาณ", unit: "หน่วย", activity_date: "วันที่", destination: "จุดรับ", sacks: "กระสอบ" }[target] || target}`
-            : "พูดหรือพิมพ์เสริมได้"}
+            : "พูดบันทึกงาน"}
         </strong>
         {target && (
           <button
@@ -215,7 +228,12 @@ export default function VoiceInput({
           </button>
         )}
       </div>
-      <p>กดเลือกหรือพิมพ์ครบแล้ว ส่งได้เลย ไม่จำเป็นต้องอัดเสียง</p>
+      <p>
+        {target
+          ? "พูดเฉพาะช่องที่ต้องการแก้ แล้วตรวจค่าก่อนใช้"
+          : "กดปุ่มไมค์ → พูด → กดหยุด แล้วตรวจข้อมูล"}
+      </p>
+      {!target && <p className="speech-example">ลองพูดว่า “{example}”</p>}
       <div className="voice-controls">
         <button
           className={recording ? "record-stop" : "primary"}
@@ -228,27 +246,6 @@ export default function VoiceInput({
               ? "อัดเสียงใหม่"
               : "เริ่มอัดเสียง"}
         </button>
-        <label className="button secondary upload">
-          <Upload size={19} />
-          อัปโหลดเสียง
-          <input
-            type="file"
-            accept="audio/*,.webm,.m4a"
-            disabled={recording}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) {
-                if (f.size > 12 * 1024 * 1024) {
-                  setError("ไฟล์เสียงต้องไม่เกิน 12 MB");
-                  return;
-                }
-                onBlob(f);
-                void process(f);
-              }
-              e.target.value = "";
-            }}
-          />
-        </label>
       </div>
       {busy && (
         <div className="inline-status" role="status">
@@ -257,19 +254,6 @@ export default function VoiceInput({
           <button className="text-button" onClick={invalidate}>
             <X size={16} />
             ยกเลิกการรอผล
-          </button>
-        </div>
-      )}
-      {url && !recording && (
-        <div className="voice-playback">
-          <audio src={url} controls />
-          <button
-            className="text-button"
-            onClick={() => void process(blob)}
-            disabled={!!busy}
-          >
-            <RotateCcw size={17} />
-            ส่งเสียงที่เก็บไว้อีกครั้ง
           </button>
         </div>
       )}
@@ -285,7 +269,7 @@ export default function VoiceInput({
             setTyped(e.target.value);
             onTextState?.({ typed: e.target.value });
           }}
-          placeholder="เช่น ใส่น้ำหมักหอยเชอรี่ยี่สิบลิตร"
+          placeholder={"เช่น " + example}
           maxLength={4000}
         />
         <button
@@ -297,15 +281,60 @@ export default function VoiceInput({
           เสนอข้อมูลจากข้อความ
         </button>
       </details>
-      {raw && (
-        <details open>
+      <details className="voice-extras">
+        <summary>ไฟล์เสียง / ฟังเสียงเดิม</summary>
+        <details className="voice-alternatives">
           <summary>
-            <Volume2 size={18} />
-            ข้อความที่ได้ยิน / ข้อความต้นฉบับ
+            <Upload size={20} /> ใช้ไฟล์เสียงที่มีอยู่
           </summary>
-          <p className="original-text">{raw}</p>
+          <label className="button secondary upload">
+            <Upload size={19} />
+            อัปโหลดเสียง
+            <input
+              type="file"
+              accept="audio/*,.webm,.m4a"
+              disabled={recording}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) {
+                  if (f.size > 12 * 1024 * 1024) {
+                    setError("ไฟล์เสียงต้องไม่เกิน 12 MB");
+                    return;
+                  }
+                  onBlob(f);
+                  void process(f);
+                }
+                e.target.value = "";
+              }}
+            />
+          </label>
         </details>
-      )}
+        {url && !recording && (
+          <details className="voice-playback">
+            <summary>
+              <Volume2 size={20} /> ฟังเสียงที่อัดไว้ / ลองส่งอีกครั้ง
+            </summary>
+            <audio src={url} controls />
+            <button
+              className="text-button"
+              onClick={() => void process(blob)}
+              disabled={!!busy}
+            >
+              <RotateCcw size={17} />
+              ส่งเสียงที่เก็บไว้อีกครั้ง
+            </button>
+          </details>
+        )}
+        {raw && (
+          <details>
+            <summary>
+              <Volume2 size={18} />
+              ข้อความที่ได้ยิน / ข้อความต้นฉบับ
+            </summary>
+            <p className="original-text">{raw}</p>
+          </details>
+        )}
+      </details>
       {error && (
         <div className="notice" role="alert">
           {error} · เสียงยังเก็บอยู่ในเครื่องให้ลองส่งใหม่ได้

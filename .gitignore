@@ -13,3 +13,4 @@ test-results/
 *.tsbuildinfo
 /DinoBattle.jar
 playwright-report/
+.vercel/

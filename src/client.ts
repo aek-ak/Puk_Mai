@@ -57,6 +57,84 @@ export const activityNames: Record<string, string> = {
   harvest: "เก็บเกี่ยว",
   deliver: "ส่งผลผลิต",
 };
+export function activityLabel(activity: string, inputKind?: string | null) {
+  return activity === "input" && inputKind
+    ? (
+        { fertilizer: "ใส่ปุ๋ย", ferment: "ใช้น้ำหมัก" } as Record<
+          string,
+          string
+        >
+      )[inputKind] || activityNames[activity]
+    : activityNames[activity];
+}
+const roleViews: Record<string, string[]> = {
+  farmer: [
+    "home",
+    "record",
+    "history",
+    "corrections",
+    "favorites",
+    "notifications",
+  ],
+  extension: [
+    "tasks",
+    "members",
+    "requests",
+    "inspections",
+    "reports",
+    "record",
+    "notifications",
+  ],
+  inspector: [
+    "tasks",
+    "members",
+    "requests",
+    "inspections",
+    "reports",
+    "notifications",
+  ],
+  manager: [
+    "tasks",
+    "members",
+    "requests",
+    "inspections",
+    "receiving",
+    "reports",
+    "registry",
+    "amendments",
+    "settings",
+    "notifications",
+    "dev",
+  ],
+  warehouse: [
+    "tasks",
+    "members",
+    "requests",
+    "inspections",
+    "receiving",
+    "reports",
+    "notifications",
+  ],
+  auditor: [
+    "tasks",
+    "members",
+    "requests",
+    "inspections",
+    "receiving",
+    "reports",
+    "notifications",
+  ],
+  technical: ["dev"],
+};
+export function viewForRole(role: string, requested: string) {
+  return roleViews[role]?.includes(requested)
+    ? requested
+    : role === "farmer"
+      ? "home"
+      : role === "technical"
+        ? "dev"
+        : "tasks";
+}
 export const roleNames: Record<string, string> = {
   farmer: "เกษตรกร",
   extension: "ทีมส่งเสริม",

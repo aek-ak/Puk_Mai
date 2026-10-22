@@ -17,8 +17,17 @@ import {
   ShieldCheck,
   Plus,
   ArrowLeft,
+  ChevronRight,
 } from "lucide-react";
-import { api, ApiError, roleNames, User, Workspace, Entity } from "./client";
+import {
+  api,
+  ApiError,
+  roleNames,
+  User,
+  Workspace,
+  Entity,
+  viewForRole,
+} from "./client";
 import { loadLocal, saveLocal } from "./offline";
 import Farmer from "./Farmer";
 import Staff from "./Staff";
@@ -26,8 +35,27 @@ import WorkDetail from "./WorkDetail";
 import LegacyApp from "./LegacyApp";
 import "./ics.css";
 
+const demoRoles = [
+  { id: "farmer", icon: Sprout, description: "บันทึกกิจกรรมและดูงานของตัวเอง" },
+  { id: "extension", icon: Users, description: "ช่วยสมาชิกและตรวจความครบถ้วน" },
+  {
+    id: "inspector",
+    icon: ClipboardList,
+    description: "ตรวจงานและติดตามข้อบกพร่อง",
+  },
+  {
+    id: "manager",
+    icon: ShieldCheck,
+    description: "พิจารณาและอนุมัติงานภายใน",
+  },
+  { id: "warehouse", icon: Package, description: "ชั่งรับผลผลิตและจัดการล็อต" },
+  { id: "auditor", icon: FileDown, description: "ดูหลักฐานและรายงานการตรวจ" },
+];
+
 function DemoLogin({ onLogin }: { onLogin: (user: User) => void }) {
   const [accounts, setAccounts] = useState<User[]>([]),
+    [selectedRole, setSelectedRole] = useState<string | null>(null),
+    [loadingAccounts, setLoadingAccounts] = useState(true),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -37,7 +65,8 @@ function DemoLogin({ onLogin }: { onLogin: (user: User) => void }) {
         setMessage(
           "โหมดใช้งานจริงยังไม่ได้ตั้งค่าผู้ให้บริการเข้าสู่ระบบ หรือ backend ยังไม่พร้อม",
         ),
-      );
+      )
+      .finally(() => setLoadingAccounts(false));
   }, []);
   const choose = async (u: User) => {
     setBusy(true);
@@ -49,6 +78,11 @@ function DemoLogin({ onLogin }: { onLogin: (user: User) => void }) {
     } finally {
       setBusy(false);
     }
+  };
+  const people = accounts.filter((u) => u.role === selectedRole);
+  const changeRole = (role: string | null) => {
+    setSelectedRole(role);
+    setMessage("");
   };
   return (
     <div className="demo-login">
@@ -63,36 +97,102 @@ function DemoLogin({ onLogin }: { onLogin: (user: User) => void }) {
       </header>
       <section className="demo-intro">
         <span className="demo-badge">โหมดสาธิต · ข้อมูลสมมุติ</span>
-        <h2>วันนี้เข้ามาในบทบาทไหน</h2>
-        <p>เลือกบัญชีเพื่อทดลอง สิทธิ์ของแต่ละบทบาทตรวจที่เซิร์ฟเวอร์</p>
+        {selectedRole && (
+          <button
+            className="text-button demo-back"
+            disabled={busy}
+            onClick={() => changeRole(null)}
+          >
+            <ArrowLeft size={18} />
+            เปลี่ยนบทบาท
+          </button>
+        )}
+        <h2>{selectedRole ? "เลือกผู้ใช้งาน" : "วันนี้เข้ามาในบทบาทไหน"}</h2>
+        <p>
+          {selectedRole
+            ? `${roleNames[selectedRole]} · เลือกชื่อเพื่อเข้าใช้งาน`
+            : "เลือกบทบาทก่อน แล้วค่อยเลือกชื่อของคุณ"}
+        </p>
       </section>
       {message && (
         <div className="notice" role="alert">
           {message}
         </div>
       )}
-      <div className="demo-accounts">
-        {accounts.map((u) => (
-          <button
-            className={"demo-account role-" + u.role}
-            key={u.id}
-            disabled={busy}
-            onClick={() => void choose(u)}
-          >
-            <span className="avatar">
-              {u.role === "farmer" ? "ก" : u.role === "manager" ? "ผ" : "จ"}
-            </span>
-            <div>
-              <strong>{u.name}</strong>
-              <span>
-                {roleNames[u.role]}{" "}
-                {u.areas.length ? "· " + u.areas.join(", ") : ""}
+      {loadingAccounts ? (
+        <p role="status">กำลังโหลดบทบาท…</p>
+      ) : selectedRole ? (
+        <div
+          className="demo-accounts"
+          aria-label={"ผู้ใช้งานบทบาท" + roleNames[selectedRole]}
+        >
+          {people.map((u) => (
+            <button
+              className={"demo-account role-" + u.role}
+              key={u.id}
+              disabled={busy}
+              onClick={() => void choose(u)}
+            >
+              <span className="avatar">
+                {u.role === "farmer" ? "ก" : u.role === "manager" ? "ผ" : "จ"}
               </span>
-            </div>
-            <ShieldCheck size={20} />
-          </button>
-        ))}
-      </div>
+              <div>
+                <strong>{u.name}</strong>
+                <span>
+                  {roleNames[u.role]}{" "}
+                  {u.areas.length
+                    ? "· " +
+                      u.areas
+                        .map((area) =>
+                          area === "area-1"
+                            ? "พื้นที่ 1"
+                            : area === "area-2"
+                              ? "พื้นที่ 2"
+                              : area,
+                        )
+                        .join(", ")
+                    : ""}
+                </span>
+              </div>
+              <ChevronRight size={20} />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <>
+          <div className="demo-roles" aria-label="เลือกบทบาท">
+            {demoRoles
+              .filter((role) => accounts.some((u) => u.role === role.id))
+              .map(({ id, icon: Icon, description }) => (
+                <button
+                  className="demo-role"
+                  key={id}
+                  aria-label={roleNames[id]}
+                  onClick={() => changeRole(id)}
+                >
+                  <span className="demo-role-icon">
+                    <Icon size={26} />
+                  </span>
+                  <small>
+                    {accounts.filter((u) => u.role === id).length} คน
+                  </small>
+                  <strong>{roleNames[id]}</strong>
+                  <span>{description}</span>
+                </button>
+              ))}
+          </div>
+          {accounts.some((u) => u.role === "technical") && (
+            <button
+              className="text-button demo-technical"
+              onClick={() => changeRole("technical")}
+            >
+              <FlaskConical size={18} />
+              ผู้ดูแลเทคนิค
+              <ChevronRight size={16} />
+            </button>
+          )}
+        </>
+      )}
       <p className="demo-footnote">
         ไม่มีการสมัครสมาชิกจริง การอนุมัติในต้นแบบนี้เป็นการอนุมัติภายใน
         ไม่ใช่การรับรองภายนอก
@@ -161,6 +261,14 @@ export default function App() {
     const timer = setInterval(() => void refresh(), 15000);
     return () => clearInterval(timer);
   }, [user?.id]);
+  useEffect(() => {
+    if (!user) return;
+    const next = viewForRole(user.role, view);
+    if (next !== view) {
+      setView(next);
+      history.replaceState({}, "", next === "home" ? "/" : "/" + next);
+    }
+  }, [user?.role, view]);
   const login = async (u: User) => {
     setUser(u);
     setSwitching(false);
@@ -172,7 +280,8 @@ export default function App() {
     history.replaceState({}, "", "/");
     setLoading(false);
   };
-  const navigate = (v: string) => {
+  const navigate = (requested: string) => {
+    const v = user ? viewForRole(user.role, requested) : requested;
     setSelected(null);
     setView(v);
     history.replaceState(
@@ -229,7 +338,7 @@ export default function App() {
     : farm
       ? farmerMenu
       : staffMenu;
-  const allowedView = technical ? "dev" : view;
+  const allowedView = viewForRole(user.role, view);
   return (
     <div className="ics-shell">
       <div className="demo-mode-bar">
@@ -280,18 +389,20 @@ export default function App() {
                 </span>
               </button>
               <div className="user-tools">
-                <button
-                  className="secondary notifications-button"
-                  onClick={() => navigate("notifications")}
-                >
-                  <Bell size={19} />
-                  แจ้งเตือน{" "}
-                  {notifications.filter((n) => !n.read).length > 0 && (
-                    <span className="notification-count">
-                      {notifications.filter((n) => !n.read).length}
-                    </span>
-                  )}
-                </button>
+                {!farm && (
+                  <button
+                    className="secondary notifications-button"
+                    onClick={() => navigate("notifications")}
+                  >
+                    <Bell size={19} />
+                    แจ้งเตือน{" "}
+                    {notifications.filter((n) => !n.read).length > 0 && (
+                      <span className="notification-count">
+                        {notifications.filter((n) => !n.read).length}
+                      </span>
+                    )}
+                  </button>
+                )}
                 <span className="user-caption">
                   {user.name}
                   <small>{roleNames[user.role]}</small>
@@ -305,20 +416,48 @@ export default function App() {
             }
           >
             <nav className="ics-nav" aria-label="เมนูงาน">
-              {menu.map(([id, label, Icon]) => (
-                <button
-                  className={view === id ? "active" : ""}
-                  key={id}
-                  onClick={() => navigate(id)}
-                >
-                  <Icon size={20} />
-                  <span>{label}</span>
-                </button>
-              ))}
+              {menu
+                .filter(([id]) => !farm || ["home", "history"].includes(id))
+                .map(([id, label, Icon]) => (
+                  <button
+                    className={allowedView === id ? "active" : ""}
+                    key={id}
+                    onClick={() => navigate(id)}
+                  >
+                    <Icon size={20} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              {farm && (
+                <details className="nav-more">
+                  <summary>เมนูอื่น</summary>
+                  {farmerMenu
+                    .filter(([id]) => !["home", "history"].includes(id))
+                    .map(([id, label, Icon]) => (
+                      <button
+                        key={id}
+                        className={allowedView === id ? "active" : ""}
+                        onClick={(e) => {
+                          navigate(id);
+                          e.currentTarget
+                            .closest("details")
+                            ?.removeAttribute("open");
+                        }}
+                      >
+                        <Icon size={22} />
+                        {label}
+                      </button>
+                    ))}
+                  <button onClick={() => navigate("notifications")}>
+                    <Bell size={22} /> แจ้งเตือน{" "}
+                    {notifications.filter((n) => !n.read).length || ""}
+                  </button>
+                </details>
+              )}
             </nav>
             <main className="ics-main">
               {message && <div className="notice">{message}</div>}
-              {view === "notifications" ? (
+              {allowedView === "notifications" ? (
                 <>
                   <div className="intro">
                     <h1>กล่องแจ้งเตือน</h1>
@@ -379,11 +518,11 @@ export default function App() {
                     </div>
                   )}
                 </>
-              ) : farm || view === "record" ? (
+              ) : farm || allowedView === "record" ? (
                 <Farmer
                   key={user.id}
                   workspace={workspace}
-                  view={view}
+                  view={allowedView}
                   navigate={navigate}
                   refresh={() => void refresh()}
                 />
@@ -391,7 +530,7 @@ export default function App() {
                 <Staff
                   key={user.id}
                   workspace={workspace}
-                  view={view === "home" ? "tasks" : view}
+                  view={allowedView}
                   navigate={navigate}
                   refresh={() => void refresh()}
                 />
@@ -403,10 +542,12 @@ export default function App() {
               <Sprout size={17} />
               ผักไหมบันทึก · เชื่อมงานจากแปลงถึงล็อต
             </span>
-            <button className="text-button" onClick={() => navigate("dev")}>
-              <FlaskConical size={16} />
-              ห้องทดลองเสียง
-            </button>
+            {viewForRole(user.role, "dev") === "dev" && (
+              <button className="text-button" onClick={() => navigate("dev")}>
+                <FlaskConical size={16} />
+                ห้องทดลองเสียง
+              </button>
+            )}
           </footer>
         </>
       )}

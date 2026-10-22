@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import {
   api,
-  activityNames,
+  activityLabel,
   dayLabel,
   Entity,
   statuses,
@@ -51,8 +51,12 @@ export function TraceView({ trace }: { trace: any }) {
             {s.activities.map((a: Entity) => (
               <li key={a.id}>
                 {dayLabel(a.context.activity_date)} ·{" "}
-                {activityNames[a.context.activity]} · {a.fields.item}{" "}
-                {a.fields.quantity} {a.fields.unit} · {statuses[a.status]}
+                {activityLabel(
+                  a.context.activity,
+                  a.input_kind || a.registry_snapshot?.category,
+                )}{" "}
+                · {a.fields.item} {a.fields.quantity} {a.fields.unit} ·{" "}
+                {statuses[a.status]}
                 <div>
                   {a.evidence?.map((id: string) => (
                     <a
@@ -136,6 +140,9 @@ export default function WorkDetail({
     setFields({});
     setAck(false);
     setTrace(null);
+    setAssigned("");
+    setMessage("");
+    setAudit([]);
     setEvidence(item.evidence || []);
     api<any[]>(`/audit/${kind}/${item.id}`)
       .then(setAudit)
@@ -145,6 +152,47 @@ export default function WorkDetail({
         .then(setRegistry)
         .catch(() => {});
   }, [item.id, kind]);
+  const scope = fields.scope ||
+    item.scope || { crops: ["ถั่วเหลือง"], standards: ["Organic", "T1", "T2"] };
+  const canReviewActivity =
+    kind === "activity" &&
+    item.assigned_to === workspace.user.id &&
+    (
+      {
+        extension: "submitted",
+        inspector: "extension_reviewed",
+        manager: "inspected",
+      } as Record<string, string>
+    )[role] === item.status;
+  const canReviewNC =
+    kind === "nonconformity" &&
+    role === "inspector" &&
+    item.status === "evidence_submitted" &&
+    item.assigned_to === workspace.user.id;
+  const canReassign =
+    kind === "activity" &&
+    role === "manager" &&
+    ["submitted", "extension_reviewed", "inspected"].includes(item.status);
+  const canWrite =
+    canReviewActivity ||
+    canReviewNC ||
+    canReassign ||
+    (kind === "registry" && role === "manager") ||
+    (kind === "input_request" &&
+      ((role === "manager" && ["submitted", "pending"].includes(item.status)) ||
+        (["farmer", "extension"].includes(role) &&
+          item.status === "needs_info"))) ||
+    (kind === "nonconformity" &&
+      ((item.assignee_id === workspace.user.id &&
+        ["open", "returned"].includes(item.status)) ||
+        (role === "manager" && item.status === "reviewed"))) ||
+    (kind === "amendment" &&
+      role === "manager" &&
+      item.status === "submitted") ||
+    (kind === "receipt" &&
+      role === "manager" &&
+      item.release_required &&
+      !item.released_by);
   const action = async (command: string, extra: any = {}) => {
     const paths: Record<string, string> = {
       activity: `/activities/${item.id}/action`,
@@ -190,7 +238,7 @@ export default function WorkDetail({
     <label key={name}>
       {label}
       <input
-        value={fields[name] ?? value ?? item[name] ?? ""}
+        value={fields[name] ?? item[name] ?? value ?? ""}
         onChange={(e) =>
           setFields((f: any) => ({ ...f, [name]: e.target.value }))
         }
@@ -284,7 +332,13 @@ export default function WorkDetail({
               วันที่ทำ<strong>{dayLabel(item.context.activity_date)}</strong>
             </span>
             <span>
-              กิจกรรม<strong>{activityNames[item.context.activity]}</strong>
+              กิจกรรม
+              <strong>
+                {activityLabel(
+                  item.context.activity,
+                  item.input_kind || item.registry_snapshot?.category,
+                )}
+              </strong>
             </span>
             <span>
               ปริมาณ
@@ -443,92 +497,98 @@ export default function WorkDetail({
             {input("purpose", "ใช้เพื่ออะไร")}
           </div>
         )}
-      {["input_request", "registry"].includes(kind) && role === "manager" && (
-        <div className="form-grid spaced">
-          {kind === "registry" && (
-            <>
-              {input("formula", "แก้รายละเอียดสูตร")}
-              {input("source", "แก้แหล่งที่มา")}
-            </>
-          )}
-          {input("valid_from", "วันเริ่มอนุมัติ", workspace.today)}
-          {input("valid_until", "วันหมดอายุ (ถ้ามี)", "")}
-          {input("conditions", "เงื่อนไขการใช้", "")}
-          <label>
-            ขอบเขตพืช
-            <select
-              value={fields.scope?.crops?.[0] || "ถั่วเหลือง"}
-              onChange={(e) =>
-                setFields((f: any) => ({
-                  ...f,
-                  scope: {
-                    crops: [e.target.value],
-                    standards: f.scope?.standards || ["Organic", "T1", "T2"],
-                  },
-                }))
-              }
-            >
-              <option>ถั่วเหลือง</option>
-              <option>ข้าวหอมมะลิ</option>
-            </select>
-          </label>
-          <label>
-            ขอบเขตสถานะ
-            <select
-              value={
-                fields.scope?.standards?.length === 1
-                  ? fields.scope.standards[0]
-                  : "all"
-              }
-              onChange={(e) =>
-                setFields((f: any) => ({
-                  ...f,
-                  scope: {
-                    crops: f.scope?.crops || ["ถั่วเหลือง"],
-                    standards:
-                      e.target.value === "all"
-                        ? ["Organic", "T1", "T2"]
-                        : [e.target.value],
-                  },
-                }))
-              }
-            >
-              <option value="all">Organic / T1 / T2</option>
-              <option>Organic</option>
-              <option>T1</option>
-              <option>T2</option>
-            </select>
-          </label>
-          {kind === "input_request" && (
-            <label className="wide">
-              เชื่อมกับรายการเดิม หากเป็นรายการซ้ำ
+      {(kind === "registry" ||
+        (kind === "input_request" &&
+          ["submitted", "pending"].includes(item.status))) &&
+        role === "manager" && (
+          <div className="form-grid spaced">
+            {kind === "registry" && (
+              <>
+                {input("formula", "แก้รายละเอียดสูตร")}
+                {input("source", "แก้แหล่งที่มา")}
+              </>
+            )}
+            {input("valid_from", "วันเริ่มอนุมัติ", workspace.today)}
+            {input("valid_until", "วันหมดอายุ (ถ้ามี)", "")}
+            {input("conditions", "เงื่อนไขการใช้", "")}
+            <label>
+              ขอบเขตพืช
               <select
-                value={fields.registry_id || ""}
+                value={scope.crops?.length === 1 ? scope.crops[0] : "all"}
                 onChange={(e) =>
                   setFields((f: any) => ({
                     ...f,
-                    registry_id: e.target.value || null,
+                    scope: {
+                      ...scope,
+                      crops:
+                        e.target.value === "all"
+                          ? ["ถั่วเหลือง", "ข้าวหอมมะลิ"]
+                          : [e.target.value],
+                    },
                   }))
                 }
               >
-                <option value="">สร้างรายการใหม่จากคำขอนี้</option>
-                {registry
-                  .filter(
-                    (r) =>
-                      r.category === item.category && r.status === "approved",
-                  )
-                  .map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.code} · {r.name} · {r.formula}
-                    </option>
-                  ))}
+                <option value="all">ถั่วเหลือง / ข้าวหอมมะลิ</option>
+                <option>ถั่วเหลือง</option>
+                <option>ข้าวหอมมะลิ</option>
               </select>
             </label>
-          )}
-        </div>
-      )}
+            <label>
+              ขอบเขตสถานะ
+              <select
+                value={
+                  scope.standards?.length === 1 ? scope.standards[0] : "all"
+                }
+                onChange={(e) =>
+                  setFields((f: any) => ({
+                    ...f,
+                    scope: {
+                      ...scope,
+                      standards:
+                        e.target.value === "all"
+                          ? ["Organic", "T1", "T2"]
+                          : [e.target.value],
+                    },
+                  }))
+                }
+              >
+                <option value="all">Organic / T1 / T2</option>
+                <option>Organic</option>
+                <option>T1</option>
+                <option>T2</option>
+              </select>
+            </label>
+            {kind === "input_request" && (
+              <label className="wide">
+                เชื่อมกับรายการเดิม หากเป็นรายการซ้ำ
+                <select
+                  value={fields.registry_id || ""}
+                  onChange={(e) =>
+                    setFields((f: any) => ({
+                      ...f,
+                      registry_id: e.target.value || null,
+                    }))
+                  }
+                >
+                  <option value="">สร้างรายการใหม่จากคำขอนี้</option>
+                  {registry
+                    .filter(
+                      (r) =>
+                        r.category === item.category && r.status === "approved",
+                    )
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.code} · {r.name} · {r.formula}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+          </div>
+        )}
       {kind === "activity" &&
         role === "manager" &&
+        canReviewActivity &&
         item.rule_flags?.length > 0 &&
         item.status === "inspected" && (
           <label className="checkbox">
@@ -561,7 +621,7 @@ export default function WorkDetail({
           <small>เลือกไว้ {evidence.length} ไฟล์</small>
         </>
       )}
-      {role !== "auditor" && (
+      {canWrite && (
         <label className="spaced">
           เหตุผล / ผลตรวจ / รายละเอียด
           <textarea
@@ -578,27 +638,24 @@ export default function WorkDetail({
         </div>
       )}
       <div className="action-row">
-        {kind === "activity" &&
-          ((role === "extension" && item.status === "submitted") ||
-            (role === "inspector" && item.status === "extension_reviewed") ||
-            (role === "manager" && item.status === "inspected")) && (
-            <>
-              {button(
-                role === "extension"
-                  ? "complete"
-                  : role === "inspector"
-                    ? "inspect"
-                    : "approve",
-                role === "extension"
-                  ? "ตรวจความครบและส่งผู้ตรวจ"
-                  : role === "inspector"
-                    ? "ยืนยันผลตรวจและส่งผู้จัดการ"
-                    : "อนุมัติภายใน",
-                ClipboardCheck,
-              )}
-              {button("return", "ส่งกลับแก้ไข", RotateCcw)}
-            </>
-          )}
+        {canReviewActivity && (
+          <>
+            {button(
+              role === "extension"
+                ? "complete"
+                : role === "inspector"
+                  ? "inspect"
+                  : "approve",
+              role === "extension"
+                ? "ตรวจความครบและส่งผู้ตรวจ"
+                : role === "inspector"
+                  ? "ยืนยันผลตรวจและส่งผู้จัดการ"
+                  : "อนุมัติภายใน",
+              ClipboardCheck,
+            )}
+            {button("return", "ส่งกลับแก้ไข", RotateCcw)}
+          </>
+        )}
         {kind === "input_request" &&
           role === "manager" &&
           ["submitted", "pending"].includes(item.status) && (
@@ -617,14 +674,12 @@ export default function WorkDetail({
           item.assignee_id === workspace.user.id &&
           ["open", "returned"].includes(item.status) &&
           button("submit_evidence", "ส่งหลักฐานแก้ไข", Send)}
-        {kind === "nonconformity" &&
-          role === "inspector" &&
-          item.status === "evidence_submitted" && (
-            <>
-              {button("review", "ทบทวนหลักฐานและส่งผู้จัดการ", ClipboardCheck)}
-              {button("return", "ส่งกลับแก้ไข", RotateCcw)}
-            </>
-          )}
+        {canReviewNC && (
+          <>
+            {button("review", "ทบทวนหลักฐานและส่งผู้จัดการ", ClipboardCheck)}
+            {button("return", "ส่งกลับแก้ไข", RotateCcw)}
+          </>
+        )}
         {kind === "nonconformity" &&
           role === "manager" &&
           item.status === "reviewed" && (
@@ -656,48 +711,44 @@ export default function WorkDetail({
           </>
         )}
       </div>
-      {kind === "activity" &&
-        role === "manager" &&
-        ["submitted", "extension_reviewed", "inspected"].includes(
-          item.status,
-        ) && (
-          <div className="reassign">
-            <label>
-              เปลี่ยนผู้รับผิดชอบ
-              <select
-                value={assigned}
-                onChange={(e) => setAssigned(e.target.value)}
-              >
-                <option value="">เลือกผู้รับงาน</option>
-                {workspace.people
-                  .filter(
-                    (u) =>
-                      u.role ===
+      {canReassign && (
+        <div className="reassign">
+          <label>
+            เปลี่ยนผู้รับผิดชอบ
+            <select
+              value={assigned}
+              onChange={(e) => setAssigned(e.target.value)}
+            >
+              <option value="">เลือกผู้รับงาน</option>
+              {workspace.people
+                .filter(
+                  (u) =>
+                    u.role ===
                       (
                         {
                           submitted: "extension",
                           extension_reviewed: "inspector",
                           inspected: "manager",
                         } as any
-                      )[item.status],
-                  )
-                  .map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <button
-              className="secondary"
-              disabled={!assigned || busy}
-              onClick={() => void action("reassign")}
-            >
-              <UserRound size={18} />
-              มอบหมายใหม่
-            </button>
-          </div>
-        )}
+                      )[item.status] && u.areas.includes(item.area_id),
+                )
+                .map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <button
+            className="secondary"
+            disabled={!assigned || busy}
+            onClick={() => void action("reassign")}
+          >
+            <UserRound size={18} />
+            มอบหมายใหม่
+          </button>
+        </div>
+      )}
       {trace && <TraceView trace={trace} />}
       <h3 className="spaced">ประวัติการดำเนินการ</h3>
       <ol className="timeline">

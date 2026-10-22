@@ -16,6 +16,7 @@ def client(tmp_path,monkeypatch):
 def login(c,who):
     r=c.post('/api/auth/demo-login',json={'user_id':who});assert r.status_code==200,r.text
 
+
 def ok(r):
     assert r.status_code==200,r.text
     return r.json()
@@ -48,6 +49,55 @@ def test_demo_roles_auth_scope_and_production_gate(client,monkeypatch):
     monkeypatch.setenv('DEMO_MODE','false')
     assert client.post('/api/auth/demo-login',json={'user_id':'manager-1'}).status_code==404
     assert client.get('/api/activities').status_code==503
+
+
+def test_care_kind_filters_registry_and_is_validated_and_preserved(client):
+    login(client,'farmer-1')
+    for kind, ident in [('fertilizer','fert-03'),('ferment','liq-01')]:
+        entries=ok(client.get('/api/registry',params={'activity':'input','input_kind':kind}))
+        assert entries and all(e['category']==kind for e in entries)
+        ok(client.post('/api/favorites',json={'registry_id':ident}))
+        favorites=ok(client.get('/api/favorites',params={'activity':'input','input_kind':kind}))
+        assert favorites and all(e['category']==kind for e in favorites)
+        payload={'context':{'plot_id':'plot-01','activity':'input','activity_date':datetime.now(BKK).date().isoformat()},'input_kind':kind,'fields':{'item':'ชื่อที่เลือก','quantity':20,'unit':'กิโลกรัม' if kind=='fertilizer' else 'ลิตร'},'registry_id':ident,'client_request_id':str(uuid.uuid4())}
+        a=ok(client.post('/api/activities',json=payload))
+        assert a['input_kind']==kind
+        assert submit(client,a)['input_kind']==kind
+        payload.update(registry_id='liq-01' if kind=='fertilizer' else 'fert-03',client_request_id=str(uuid.uuid4()))
+        assert client.post('/api/activities',json=payload).status_code==422
+    a=ok(create(client))
+    edited=client.post(f'/api/activities/{a["id"]}/action',json={'version':a['version'],'action':'edit','fields':{'input_kind':'fertilizer'}})
+    assert edited.status_code==422
+
+
+def test_all_role_write_permissions_remain_enforced_by_server(client):
+    login(client,'farmer-1')
+    harvest=approve(client,submit(client,ok(create(client,'harvest',None,quantity=100))))
+    for who in ('farmer-1','extension-1','inspector-1','manager-1','warehouse-1','auditor-1','technical-1'):
+        login(client,who)
+        activity=create(client)
+        assert activity.status_code == (200 if who in ('farmer-1','extension-1') else 403)
+        entry=next(e for e in ok(client.get('/api/registry?activity=all&include_unapproved=true')) if e['id']=='liq-01')
+        registry=client.post('/api/registry/liq-01/decision',json={'version':entry['version'],'action':'edit','reason':'ทดสอบสิทธิ์บทบาท','fields':{}})
+        assert registry.status_code == (200 if who=='manager-1' else 403)
+        receipt=client.post('/api/receiving',json={'harvest_id':harvest['id'],'warehouse':'คลังทดสอบสิทธิ์','bags':[{'code':'','weight_kg':1}],'client_request_id':str(uuid.uuid4())})
+        assert receipt.status_code == (200 if who=='warehouse-1' else 403)
+        report=client.get('/api/reports/activities.xlsx')
+        assert report.status_code == (403 if who=='technical-1' else 200)
+
+
+def test_receipt_list_shows_current_hold_created_after_receiving(client):
+    login(client,'farmer-1')
+    harvest=approve(client,submit(client,ok(create(client,'harvest',None,quantity=100))))
+    login(client,'warehouse-1')
+    receipt=ok(client.post('/api/receiving',json={'harvest_id':harvest['id'],'warehouse':'คลังทดสอบ','bags':[{'code':'','weight_kg':10}],'client_request_id':str(uuid.uuid4())}))
+    assert receipt['status']=='received'
+    login(client,'manager-1')
+    ok(client.post('/api/nonconformities',json={'plot_id':'plot-01','cycle_id':'cycle-01','description':'พบปัญหาหลังรับผลผลิต','assignee_id':'farmer-1','due_date':datetime.now(BKK).date().isoformat(),'hold_produce':True}))
+    current=next(r for r in ok(client.get('/api/work/receipt')) if r['id']==receipt['id'])
+    assert current['status']=='held' and current['current_hold_reasons']
+    login(client,'warehouse-1')
+    assert all(b['status']=='held' for b in ok(client.get('/api/inventory')))
 
 def test_favorite_flow_approval_return_versions_and_audit(client):
     login(client,'farmer-1')

@@ -73,7 +73,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
 
 ## เสียงและการเก็บร่าง
 
-- ค่าเริ่มต้นเครื่องนี้: `ASR_PROVIDER=local`, บริการ :8001 ใช้ `typhoon-ai/typhoon-isan-asr-whisper` บน CPU
+- เครื่องนี้เปลี่ยนเป็น `ASR_PROVIDER=hosted` เมื่อ 22 ต.ค. 2026 ใช้ `typhoon-isan-asr-realtime` ผ่าน Typhoon API และหยุด worker :8001 แล้ว ทดสอบผ่าน `/api/transcribe` ด้วยเสียง 6.91 วินาที สำเร็จในประมาณ 1.2 วินาที (ผลครั้งเดียว ไม่ใช่ค่ารับประกันความเร็ว)
+- `.env.example` ยังมีค่าเริ่มต้น `ASR_PROVIDER=local`; โหมด local ใช้บริการ :8001 กับ `typhoon-ai/typhoon-isan-asr-whisper` บน CPU
 - ตรวจบัญชีและเรียกจริงวันที่ 22 ต.ค. 2026 พบ hosted `typhoon-isan-asr-realtime` ใช้งานได้ด้วย หากต้องการใช้ให้ตั้ง `ASR_PROVIDER=hosted` แล้ว restart เว็บ ไม่ต้องโหลดโมเดลในเครื่อง สคริปต์เริ่มระบบจะข้าม worker; หาก worker เดิมยังรันให้หยุดด้วย `stop.ps1 -Service asr`
 - Text API ใช้ `typhoon-v2.5-30b-a3b-instruct` ผ่านคีย์ฝั่งเซิร์ฟเวอร์เท่านั้น
 - [ห้องทดลอง /dev](http://127.0.0.1:8000/dev) แสดง provider/model จริงและ monitor การเรียก ไม่มีการสลับ provider เงียบ ๆ
@@ -99,5 +100,7 @@ npm.cmd run test:e2e
 - [API และสิทธิ์](docs/API.md)
 - [เริ่ม หยุด ตั้งค่า สำรองข้อมูล](docs/OPERATIONS.md)
 - [ผลทดสอบและข้อจำกัด](docs/TESTING.md)
+- [ผลตรวจทุกบทบาทและงานที่ยังเหลือ](docs/ROLE_AUDIT.md)
+- [แผน Vercel และตัวเลือกฐานข้อมูล](docs/DEPLOYMENT.md)
 
 โหมด production ยังไม่ได้เชื่อมผู้ให้บริการยืนยันตัวตน: `DEMO_MODE=false` จะปิดการสลับบัญชีและปฏิเสธ protected API จนกว่าจะเชื่อมระบบจริง ไม่ควรเปิด demo login สู่สาธารณะ

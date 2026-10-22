@@ -15,6 +15,18 @@ DESTINATIONS = ['จุดรับผักไหม', 'สหกรณ์ช�
 ACTIVITIES = {'plant': 'ปลูก', 'input': 'ใส่ปุ๋ย / ใช้น้ำหมัก', 'harvest': 'เก็บเกี่ยว', 'deliver': 'ส่งผลผลิต'}
 UNITS = ['กิโลกรัม', 'กรัม', 'ตัน', 'ลิตร', 'มิลลิลิตร']
 
+def input_categories(activity, input_kind=None):
+    if activity == 'plant': return ['seed']
+    if activity == 'input': return [input_kind] if input_kind in ('fertilizer', 'ferment') else ['fertilizer', 'ferment', 'other']
+    if activity == 'deliver': return ['receiving_point']
+    return []
+
+def activity_label(activity):
+    if activity['context']['activity']=='input':
+        kind=activity.get('input_kind') or (activity.get('registry_snapshot') or {}).get('category')
+        if kind in ('fertilizer','ferment'):return {'fertilizer':'ใส่ปุ๋ย','ferment':'ใช้น้ำหมัก'}[kind]
+    return ACTIVITIES[activity['context']['activity']]
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
 

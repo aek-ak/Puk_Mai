@@ -25,6 +25,7 @@ import {
   api,
   ApiError,
   activityNames,
+  activityLabel,
   dayLabel,
   statuses,
   Entity,
@@ -56,6 +57,8 @@ type LocalDraft = {
   evidence: string[];
   note: string;
   editing?: Entity;
+  quickStart?: boolean;
+  inputKind?: "fertilizer" | "ferment" | null;
 };
 const empty = (today: string): LocalDraft => ({
   id: crypto.randomUUID(),
@@ -86,19 +89,21 @@ const empty = (today: string): LocalDraft => ({
 export function InputRequestForm({
   workspace,
   initialName = "",
+  initialCategory = "fertilizer",
   onDone,
 }: {
   workspace: Workspace;
   initialName?: string;
+  initialCategory?: "seed" | "fertilizer" | "ferment";
   onDone: () => void;
 }) {
   const [form, setForm] = useState({
     name: initialName,
-    category: "fertilizer",
+    category: initialCategory as string,
     formula: "",
     source: "",
     purpose: "",
-    allowed_units: ["กิโลกรัม"],
+    allowed_units: [initialCategory === "ferment" ? "ลิตร" : "กิโลกรัม"],
     member_id: workspace.user.member_id || workspace.members[0]?.id,
     evidence: [] as string[],
     client_request_id: crypto.randomUUID(),
@@ -440,9 +445,15 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     [amendment, setAmendment] = useState<Entity | null>(null),
     [history, setHistory] = useState<any[]>([]),
     [readMessage, setReadMessage] = useState(""),
+    [workList, setWorkList] = useState<"plant" | "harvest" | null>(null),
+    [choosingWork, setChoosingWork] = useState(
+      workspace.user.role === "extension",
+    ),
+    [manualEntry, setManualEntry] = useState(false),
     [replaceFor, setReplaceFor] = useState<Entity | null>(null);
   const dirty = useRef<Record<string, number>>({}),
     syncing = useRef(false),
+    choicesRequest = useRef(0),
     draftRef = useRef(draft);
   draftRef.current = draft;
   const set = (patch: Partial<LocalDraft>) =>
@@ -460,6 +471,31 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     setDraft((d) => ({
       ...d,
       context: { ...d.context, [name]: value },
+      touched: { ...dirty.current },
+      confirmed: false,
+    }));
+  };
+  const chooseGrowingContext = (plotId: string, cycleId: string) => {
+    const current = draftRef.current;
+    if (
+      current.context.plot_id === plotId &&
+      current.context.cycle_id === cycleId
+    )
+      return;
+    const cycle = workspace.cycles.find(
+      (c) => c.id === cycleId && c.plot_id === plotId,
+    );
+    const product = ["harvest", "deliver"].includes(current.context.activity)
+      ? cycle?.crop
+      : null;
+    for (const name of ["plot_id", "cycle_id", ...(product ? ["item"] : [])]) {
+      dirty.current[name] = (dirty.current[name] || 0) + 1;
+    }
+    setDraft((d) => ({
+      ...d,
+      context: { ...d.context, plot_id: plotId, cycle_id: cycleId },
+      fields: product ? { ...d.fields, item: product } : d.fields,
+      registry: product ? null : d.registry,
       touched: { ...dirty.current },
       confirmed: false,
     }));
@@ -504,12 +540,25 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     };
   }, []);
   const loadChoices = async () => {
+    const request = ++choicesRequest.current;
+    const filterKind = (items: Entity[]) =>
+      view !== "favorites" &&
+      draft.context.activity === "input" &&
+      draft.inputKind
+        ? items.filter((e) => e.category === draft.inputKind)
+        : items;
     try {
       const params = new URLSearchParams({
         activity: view === "favorites" ? "all" : draft.context.activity,
         include_unapproved: String(draft.alreadyUsed),
         q: query,
       });
+      if (
+        draft.context.activity === "input" &&
+        draft.inputKind &&
+        view !== "favorites"
+      )
+        params.set("input_kind", draft.inputKind);
       if (draft.context.plot_id) params.set("plot_id", draft.context.plot_id);
       if (draft.context.activity_date)
         params.set("day", draft.context.activity_date);
@@ -519,18 +568,24 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
           "/favorites?activity=" +
             (view === "favorites" ? "all" : draft.context.activity) +
             "&plot_id=" +
-            draft.context.plot_id,
+            draft.context.plot_id +
+            (view !== "favorites" &&
+            draft.context.activity === "input" &&
+            draft.inputKind
+              ? "&input_kind=" + draft.inputKind
+              : ""),
         ),
         api<Entity[]>("/recent-inputs"),
       ]);
+      if (request !== choicesRequest.current) return;
       setEntries(
         view === "favorites"
           ? e.filter((x) => x.category !== "receiving_point")
-          : e,
+          : filterKind(e),
       );
-      setFavorites(f);
+      setFavorites(filterKind(f));
       setRecent(
-        r.filter((e) =>
+        filterKind(r).filter((e) =>
           draft.context.activity === "plant"
             ? e.category === "seed"
             : ["fertilizer", "ferment", "other"].includes(e.category),
@@ -543,10 +598,10 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       });
     } catch {
       const cached = await loadLocal<any>("choices:" + user.id);
-      if (cached) {
-        setEntries(cached.entries);
-        setFavorites(cached.favorites);
-        setRecent(cached.recent);
+      if (cached && request === choicesRequest.current) {
+        setEntries(filterKind(cached.entries));
+        setFavorites(filterKind(cached.favorites));
+        setRecent(filterKind(cached.recent));
       }
     }
   };
@@ -555,6 +610,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
   }, [
     draft.context.plot_id,
     draft.context.activity,
+    draft.inputKind,
     draft.context.activity_date,
     draft.alreadyUsed,
     query,
@@ -563,7 +619,12 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     workspace,
   ]);
   useEffect(() => {
-    if (view === "history" || view === "corrections" || view === "home")
+    if (
+      view === "history" ||
+      view === "corrections" ||
+      view === "home" ||
+      (view === "record" && choosingWork)
+    )
       api<Entity[]>("/activities")
         .then(setActivities)
         .catch(() => {});
@@ -575,7 +636,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
           ),
         )
         .catch(() => {});
-  }, [view]);
+  }, [view, choosingWork]);
   const flush = async (items?: any[]) => {
     if (syncing.current || !navigator.onLine) return;
     syncing.current = true;
@@ -592,6 +653,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                 context: item.body.context,
                 fields: item.body.fields,
                 registry_id: item.body.registry_id,
+                input_kind: item.body.input_kind,
                 evidence: item.body.evidence,
                 note: item.body.note,
               },
@@ -682,7 +744,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
           (dirty.current[name] || 0) === (baseline[name] || 0) &&
           (fieldTarget === name || (baseline[name] || 0) === 0);
         if (
-          value !== null &&
+          (value !== null || (name === "item" && !!result.item_notice)) &&
           (!fieldTarget || fieldTarget === name) &&
           untouched
         )
@@ -701,6 +763,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
         context,
         proposal: {
           ...result,
+          fieldTarget,
           conflicts: fieldTarget
             ? [
                 ...new Set([
@@ -721,6 +784,30 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       };
     });
     setMessage("เสนอข้อมูลแล้ว ช่องที่คุณแก้เองยังเก็บไว้ตามเดิม");
+  };
+  const useSpokenDetails = () => {
+    setDraft((d) => {
+      if (!d.proposal) return d;
+      const fields = { ...d.fields };
+      for (const name of ["item", "quantity", "unit", "sacks", "destination"]) {
+        const value = d.proposal.fields[name];
+        if (
+          value == null ||
+          (d.proposal.fieldTarget && d.proposal.fieldTarget !== name)
+        )
+          continue;
+        fields[name] = value;
+        dirty.current[name] = (dirty.current[name] || 0) + 1;
+      }
+      return {
+        ...d,
+        fields,
+        touched: { ...dirty.current },
+        registry: fields.item !== d.fields.item ? null : d.registry,
+        confirmed: false,
+      };
+    });
+    setMessage("ใช้รายละเอียดจากคำพูดแล้ว ตรวจชื่อ ปริมาณ และหน่วยก่อนกดไปต่อ");
   };
   const valid =
     !!draft.context.plot_id &&
@@ -745,6 +832,8 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       await saveLocal(key, draft);
       const body = {
         context: draft.context,
+        input_kind:
+          draft.context.activity === "input" ? draft.inputKind || null : null,
         fields: draft.fields,
         client_request_id: draft.id,
         registry_id: draft.registry?.id || null,
@@ -785,6 +874,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     setSaved(null);
     setDetail(null);
     setMessage("");
+    setChoosingWork(user.role === "extension");
     navigate("record");
   };
   const read = () => {
@@ -797,7 +887,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       return;
     }
     const p = workspace.plots.find((p) => p.id === draft.context.plot_id);
-    const summary = `${p?.name || ""} วันที่ ${dayLabel(draft.context.activity_date)} ${activityNames[draft.context.activity]} ${draft.fields.item || ""} จำนวน ${draft.fields.quantity || ""} ${draft.fields.unit || ""} ${draft.fields.destination ? "ส่งที่ " + draft.fields.destination : ""}`;
+    const summary = `${p?.name || ""} วันที่ ${dayLabel(draft.context.activity_date)} ${activityLabel(draft.context.activity, draft.inputKind)} ${draft.fields.item || ""} จำนวน ${draft.fields.quantity || ""} ${draft.fields.unit || ""} ${draft.fields.destination ? "ส่งที่ " + draft.fields.destination : ""}`;
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(summary);
     u.voice = voice;
@@ -824,6 +914,11 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       ...empty(workspace.today),
       step: 3,
       context: a.context,
+      inputKind:
+        a.input_kind ||
+        (["fertilizer", "ferment"].includes(a.registry_snapshot?.category)
+          ? a.registry_snapshot.category
+          : null),
       fields: a.fields,
       registry: a.registry_snapshot,
       alreadyUsed: a.already_used,
@@ -857,6 +952,11 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       <InputRequestForm
         workspace={workspace}
         initialName={query || draft.fields.item || ""}
+        initialCategory={
+          draft.context.activity === "plant"
+            ? "seed"
+            : draft.inputKind || "fertilizer"
+        }
         onDone={() => {
           setRequestNew(false);
           refresh();
@@ -865,6 +965,106 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       />
     );
   const plot = workspace.plots.find((p) => p.id === draft.context.plot_id);
+  const crop =
+    workspace.cycles.find((c) => c.id === draft.context.cycle_id)?.crop ||
+    plot?.crop ||
+    "ผลผลิต";
+  const itemLabels: Record<string, string> = {
+    plant: "เมล็ดพันธุ์ที่ปลูก",
+    input:
+      draft.inputKind === "fertilizer"
+        ? "ปุ๋ยที่ใส่"
+        : draft.inputKind === "ferment"
+          ? "น้ำหมักที่ใช้"
+          : "ปุ๋ยหรือน้ำหมักที่ใช้",
+    harvest: "ผลผลิตที่เก็บเกี่ยว",
+    deliver: "ผลผลิตที่นำไปส่ง",
+  };
+  const itemLabel = itemLabels[draft.context.activity] || "รายการ";
+  const speechExamples: Record<string, string> = {
+    plant: "ปลูกถั่วเหลือง 20 กิโลกรัม",
+    input:
+      draft.inputKind === "fertilizer"
+        ? "ใส่ปุ๋ยคอก 20 กิโลกรัม"
+        : "ใช้น้ำหมักหอยเชอรี่ 20 ลิตร",
+    harvest: `เก็บ${crop} 80 กิโลกรัม`,
+    deliver: `ส่ง${crop} 80 กิโลกรัม ที่จุดรับผักไหม`,
+  };
+  const speechExample = speechExamples[draft.context.activity];
+  const hasDraft = !!(
+    draft.editing ||
+    draft.blob ||
+    draft.voiceText?.typed ||
+    draft.fields.quantity ||
+    draft.fields.unit ||
+    draft.fields.destination ||
+    (draft.quickStart
+      ? Object.values(draft.touched).some((n) => n > 0)
+      : draft.fields.item || draft.step > 1)
+  );
+  const startWork = (activity: string, source?: Entity) => {
+    if (!saved && hasDraft) {
+      setMessage("มีบันทึกที่ยังไม่ส่ง เก็บไว้ให้แล้ว กรุณาทำบันทึกนี้ต่อก่อน");
+      setWorkList(null);
+      setChoosingWork(false);
+      navigate("record");
+      return;
+    }
+    const next = empty(workspace.today);
+    next.context.activity = activity;
+    if (source) {
+      next.context.plot_id = source.plot.id;
+      next.context.cycle_id = source.cycle.id;
+      next.fields.item =
+        activity === "deliver" ? source.fields.item : source.cycle.crop;
+      next.step = 3;
+      next.quickStart = true;
+    }
+    dirty.current = {};
+    setDraft(next);
+    setSaved(null);
+    setTarget(null);
+    setManualEntry(false);
+    setMessage("");
+    setWorkList(null);
+    setChoosingWork(false);
+    navigate("record");
+  };
+  const supersededIds = new Set(
+    activities.map((a) => a.supersedes_id).filter(Boolean),
+  );
+  const previousWork = activities
+    .filter(
+      (a) =>
+        a.context.activity === workList &&
+        !["draft", "returned"].includes(a.status) &&
+        !supersededIds.has(a.id),
+    )
+    .sort((a, b) =>
+      b.context.activity_date.localeCompare(a.context.activity_date),
+    );
+  const growingWork =
+    workList === "plant"
+      ? previousWork.filter(
+          (a, i, all) => all.findIndex((b) => b.cycle.id === a.cycle.id) === i,
+        )
+      : previousWork;
+  const spokenChanges =
+    !!draft.proposal &&
+    Object.entries(draft.proposal.fields).some(
+      ([name, value]) =>
+        value != null &&
+        (!draft.proposal.fieldTarget || draft.proposal.fieldTarget === name) &&
+        value !== draft.fields[name],
+    );
+  const missingDetails = [
+    !draft.fields.item?.trim() && itemLabel,
+    !(Number(draft.fields.quantity) > 0) && "ปริมาณ",
+    !draft.fields.unit && "หน่วย",
+    draft.context.activity === "deliver" &&
+      !draft.fields.destination?.trim() &&
+      "จุดรับผลผลิต",
+  ].filter(Boolean);
   const tasks = activities.filter((a) => a.status === "returned");
   const renderOutbox = () =>
     outbox.length > 0 && (
@@ -907,7 +1107,11 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
           {dayLabel(a.context.activity_date)} · {a.plot.name}
         </small>
         <h3>
-          {activityNames[a.context.activity]} · {a.fields.item}
+          {activityLabel(
+            a.context.activity,
+            a.input_kind || a.registry_snapshot?.category,
+          )}{" "}
+          · {a.fields.item}
         </h3>
         <p>
           {a.fields.quantity} {a.fields.unit}
@@ -932,47 +1136,150 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
         </div>
       )}
       {renderOutbox()}
-      {view === "home" && (
+      {(view === "home" || (view === "record" && choosingWork)) && (
         <>
           <div className="intro">
             <div>
               <span className="eyebrow">วันนี้ในแปลงของเรา</span>
-              <h1>สวัสดี {user.name.split(" ")[0]}</h1>
+              <h1>
+                {user.role === "extension"
+                  ? "ช่วยบันทึกให้สมาชิก"
+                  : `สวัสดี ${user.name.split(" ")[0]}`}
+              </h1>
               <p>เลือกสิ่งที่อยากทำ แล้วค่อย ๆ บันทึกไปด้วยกัน</p>
             </div>
             <Leaf size={58} strokeWidth={1} />
           </div>
-          <div className="home-grid">
-            <button
-              className="home-tile primary-tile"
-              onClick={() => {
-                setSaved(null);
-                navigate("record");
-              }}
-            >
-              <Mic size={32} />
-              <strong>บันทึกกิจกรรม</strong>
-              <span>เลือกแปลง แล้วเล่าให้ฟัง</span>
-            </button>
-            <button
-              className="home-tile"
-              onClick={() => navigate("corrections")}
-            >
-              <RotateCcw size={30} />
-              <strong>งานที่ต้องแก้ไข</strong>
-              <span>{tasks.length + otherTasks.length} งานรอคุณตรวจ</span>
-            </button>
-            <button className="home-tile" onClick={() => navigate("history")}>
-              <History size={30} />
-              <strong>ประวัติของฉัน</strong>
-              <span>ดูสิ่งที่ส่งและผลการตรวจ</span>
-            </button>
-            <button className="home-tile" onClick={() => navigate("favorites")}>
-              <Star size={30} />
-              <strong>รายการโปรด</strong>
-              <span>ปัจจัยที่ใช้ประจำ สูงสุด 3 รายการ</span>
-            </button>
-          </div>
+          {workList ? (
+            <section className="panel simple-work-list">
+              <button className="text-button" onClick={() => setWorkList(null)}>
+                <ArrowLeft size={22} /> กลับหน้าแรก
+              </button>
+              <h2>
+                {workList === "plant"
+                  ? "เลือกแปลงที่ปลูกไว้"
+                  : "เลือกผลผลิตที่เก็บแล้ว"}
+              </h2>
+              <p>เลือกหนึ่งรายการ ระบบเลือกแปลงและรอบปลูกเดิมให้</p>
+              {growingWork.map((a) => (
+                <button
+                  className="continue-work"
+                  key={a.id}
+                  onClick={() =>
+                    startWork(workList === "plant" ? "harvest" : "deliver", a)
+                  }
+                >
+                  <Leaf size={30} />
+                  <span>
+                    <strong>
+                      {workList === "plant" ? a.cycle.crop : a.fields.item}
+                    </strong>
+                    <span>{a.plot.name}</span>
+                    {user.role === "extension" && (
+                      <small>
+                        สมาชิก:{" "}
+                        {
+                          workspace.members.find((m) => m.id === a.member_id)
+                            ?.name
+                        }
+                      </small>
+                    )}
+                    {workList === "harvest" && (
+                      <small>
+                        เก็บได้ {a.fields.quantity} {a.fields.unit}
+                      </small>
+                    )}
+                    <small>
+                      {workList === "plant" ? "ปลูก" : "เก็บเกี่ยว"}{" "}
+                      {dayLabel(a.context.activity_date)} · {a.cycle.name}
+                    </small>
+                  </span>
+                  <ChevronRight size={26} />
+                </button>
+              ))}
+              {!growingWork.length && (
+                <div className="empty-state">
+                  <h3>
+                    {workList === "plant"
+                      ? "ยังไม่มีบันทึกปลูกที่ส่งแล้ว"
+                      : "ยังไม่มีบันทึกเก็บเกี่ยวที่ส่งแล้ว"}
+                  </h3>
+                  <p>
+                    {workList === "plant"
+                      ? "บันทึกการปลูกก่อน แล้วกลับมาเลือกเก็บเกี่ยวได้"
+                      : "บันทึกเก็บเกี่ยวก่อน แล้วกลับมาเลือกส่งผลผลิตได้"}
+                  </p>
+                  <button
+                    className="primary"
+                    onClick={() =>
+                      workList === "plant"
+                        ? startWork("plant")
+                        : setWorkList("plant")
+                    }
+                  >
+                    {workList === "plant" ? "บันทึกปลูก" : "เลือกที่ปลูกไว้"}
+                  </button>
+                </div>
+              )}
+            </section>
+          ) : (
+            <>
+              {hasDraft && !saved && (
+                <button
+                  className="draft-resume"
+                  onClick={() => {
+                    setSaved(null);
+                    setChoosingWork(false);
+                    navigate("record");
+                  }}
+                >
+                  <BookOpen size={26} />
+                  <span>
+                    <strong>ทำบันทึกที่ค้างไว้ต่อ</strong>
+                    <small>ข้อมูลเดิมยังอยู่ ไม่ต้องเริ่มใหม่</small>
+                  </span>
+                  <ChevronRight size={24} />
+                </button>
+              )}
+              <div className="simple-home-actions">
+                <button onClick={() => startWork("input")}>
+                  <Plus size={30} />
+                  <span>
+                    <strong>ปลูก / ดูแลแปลง</strong>
+                    <small>บันทึกปลูก ใส่ปุ๋ย หรือใช้น้ำหมัก</small>
+                  </span>
+                  <ChevronRight size={26} />
+                </button>
+                <button onClick={() => setWorkList("plant")}>
+                  <Leaf size={30} />
+                  <span>
+                    <strong>เก็บเกี่ยว</strong>
+                    <small>เลือกจากแปลงที่ปลูกไว้</small>
+                  </span>
+                  <ChevronRight size={26} />
+                </button>
+                <button onClick={() => setWorkList("harvest")}>
+                  <Send size={30} />
+                  <span>
+                    <strong>ส่งผลผลิต</strong>
+                    <small>เลือกจากผลผลิตที่เก็บแล้ว</small>
+                  </span>
+                  <ChevronRight size={26} />
+                </button>
+              </div>
+              {user.role === "farmer" &&
+                tasks.length + otherTasks.length > 0 && (
+                  <button
+                    className="correction-alert"
+                    onClick={() => navigate("corrections")}
+                  >
+                    <AlertCircle size={24} /> เจ้าหน้าที่ฝากให้แก้ไข{" "}
+                    {tasks.length + otherTasks.length} งาน{" "}
+                    <ChevronRight size={22} />
+                  </button>
+                )}
+            </>
+          )}
           <section className="home-tip">
             <Leaf size={24} />
             <p>
@@ -1210,6 +1517,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
         </section>
       )}
       {view === "record" &&
+        !choosingWork &&
         (saved ? (
           <section className="panel success-panel">
             <div className="success-icon">
@@ -1226,9 +1534,14 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
               เข้าคิวทีมส่งเสริมแล้ว ยังไม่ใช่การอนุมัติภายใน
             </div>
             <div className="panel-actions">
-              <button className="secondary" onClick={() => navigate("history")}>
+              <button
+                className="secondary"
+                onClick={() =>
+                  navigate(user.role === "farmer" ? "history" : "tasks")
+                }
+              >
                 <History size={19} />
-                ดูประวัติ
+                {user.role === "farmer" ? "ดูประวัติ" : "ดูงานที่ส่ง"}
               </button>
               <button className="primary" onClick={() => void fresh()}>
                 <Plus size={19} />
@@ -1240,48 +1553,35 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
           <>
             <div className="intro">
               <div>
-                <span className="eyebrow">บันทึกง่าย เก็บได้ทั้งฤดู</span>
+                <span className="eyebrow">
+                  {draft.quickStart
+                    ? draft.step === 4
+                      ? "ตรวจแล้วส่ง"
+                      : activityNames[draft.context.activity]
+                    : `ขั้นที่ ${draft.step} จาก 4`}
+                </span>
                 <h1>
-                  {
-                    [
-                      "",
-                      "วันนี้ทำแปลงไหน",
-                      "วันนี้ทำอะไร",
-                      "ใส่รายละเอียด",
-                      "ตรวจแล้วส่ง",
-                    ][draft.step]
-                  }
+                  {draft.quickStart && draft.step === 3
+                    ? draft.context.activity === "harvest"
+                      ? "เก็บเกี่ยวได้เท่าไร"
+                      : "ส่งผลผลิตเท่าไร"
+                    : [
+                        "",
+                        "วันนี้ทำแปลงไหน",
+                        "วันนี้ทำอะไร",
+                        "ใส่รายละเอียด",
+                        "ตรวจแล้วส่ง",
+                      ][draft.step]}
                 </h1>
                 <p>
                   {draft.step === 3
-                    ? "เลือกหรือพิมพ์ได้ จะพูดเสริมก็ได้"
+                    ? "พูดครั้งเดียวได้ทั้งชื่อ ปริมาณ และหน่วย หรือเลือกกรอกเอง"
                     : draft.step === 4
                       ? "ตรวจข้อมูลล่าสุดก่อนส่งให้ทีมส่งเสริม"
                       : "ข้อมูลที่เลือกจะใช้ในขั้นต่อไป"}
                 </p>
               </div>
             </div>
-            <ol className="stepper">
-              {["เลือกแปลง", "เลือกกิจกรรม", "ใส่รายละเอียด", "ตรวจและส่ง"].map(
-                (s, i) => (
-                  <li
-                    key={s}
-                    className={
-                      draft.step === i + 1
-                        ? "current"
-                        : draft.step > i + 1
-                          ? "done"
-                          : ""
-                    }
-                  >
-                    <span className="step-number">
-                      {draft.step > i + 1 ? <Check size={16} /> : i + 1}
-                    </span>
-                    {s}
-                  </li>
-                ),
-              )}
-            </ol>
             <section className="panel farmer-form">
               {draft.step === 1 && (
                 <>
@@ -1293,17 +1593,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                           (p.id === draft.context.plot_id ? "chosen" : "")
                         }
                         key={p.id}
-                        onClick={() =>
-                          setDraft((d) => ({
-                            ...d,
-                            context: {
-                              ...d.context,
-                              plot_id: p.id,
-                              cycle_id: p.cycle_id,
-                            },
-                            confirmed: false,
-                          }))
-                        }
+                        onClick={() => chooseGrowingContext(p.id, p.cycle_id)}
                       >
                         <span className="plot-pictogram">
                           <Leaf size={33} />
@@ -1332,16 +1622,28 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                   </div>
                   {draft.context.plot_id && (
                     <label className="spaced">
-                      รอบการผลิต
+                      รอบปลูก
                       <select
                         value={draft.context.cycle_id || ""}
-                        onChange={(e) => ctx("cycle_id", e.target.value)}
+                        onChange={(e) =>
+                          chooseGrowingContext(
+                            draft.context.plot_id,
+                            e.target.value,
+                          )
+                        }
                       >
                         {workspace.cycles
                           .filter((c) => c.plot_id === draft.context.plot_id)
                           .map((c) => (
                             <option key={c.id} value={c.id}>
-                              {c.name} · {c.standard}
+                              {c.name} ·{" "}
+                              {(
+                                {
+                                  Organic: "อินทรีย์",
+                                  T1: "ปรับเปลี่ยนปีที่ 1",
+                                  T2: "ปรับเปลี่ยนปีที่ 2",
+                                } as Record<string, string>
+                              )[c.standard] || c.standard}
                             </option>
                           ))}
                       </select>
@@ -1355,82 +1657,86 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                     <MapPin size={17} />
                     {plot?.name}
                   </div>
-                  <div className="activity-grid">
-                    {Object.entries(activityNames).map(([id, name]) => (
-                      <button
-                        className={
-                          "activity-card " +
-                          (draft.context.activity === id ? "chosen" : "")
-                        }
-                        key={id}
-                        onClick={() => {
-                          if (draft.context.activity === id) return;
-                          dirty.current = {};
-                          setDraft((d) => ({
-                            ...d,
-                            context: { ...d.context, activity: id },
-                            registry: null,
-                            proposal: null,
-                            proposals: [],
-                            fields: {
-                              item:
-                                id === "harvest" || id === "deliver"
-                                  ? workspace.cycles.find(
-                                      (c) => c.id === d.context.cycle_id,
-                                    )?.crop
-                                  : null,
-                              quantity: null,
-                              unit: null,
-                              sacks: null,
-                              destination: null,
-                            },
-                            touched: {},
-                            confirmed: false,
-                          }));
-                        }}
-                      >
-                        <Leaf size={24} />
-                        <strong>{name}</strong>
-                      </button>
-                    ))}
-                  </div>
-                  <label className="spaced">
-                    วันที่ทำกิจกรรม
-                    <input
-                      type="date"
-                      max={workspace.today}
-                      value={draft.context.activity_date}
-                      onChange={(e) => ctx("activity_date", e.target.value)}
-                    />
-                  </label>
-                  <div className="chips spaced">
-                    <button
-                      className="secondary"
-                      onClick={() => ctx("activity_date", workspace.today)}
-                    >
-                      <CalendarDays size={17} />
-                      วันนี้
-                    </button>
-                    <button
-                      className="secondary"
-                      onClick={() => {
-                        const d = new Date(workspace.today + "T12:00:00+07:00");
-                        d.setDate(d.getDate() - 1);
-                        ctx(
-                          "activity_date",
-                          new Intl.DateTimeFormat("sv-SE", {
-                            timeZone: "Asia/Bangkok",
-                          }).format(d),
-                        );
-                      }}
-                    >
-                      <History size={17} />
-                      เมื่อวาน
-                    </button>
-                  </div>
-                  <p className="date-caption">
-                    {dayLabel(draft.context.activity_date)} · เวลาไทย
-                  </p>
+                  {["harvest", "deliver"].includes(draft.context.activity) ? (
+                    <p className="notice">
+                      {activityNames[draft.context.activity]} ·
+                      ใช้แปลงและรอบปลูกจากรายการเดิม
+                    </p>
+                  ) : (
+                    <div className="activity-grid care-activities">
+                      {[
+                        { id: "plant", name: "ปลูก", inputKind: null },
+                        {
+                          id: "input",
+                          name: "ใส่ปุ๋ย",
+                          inputKind: "fertilizer",
+                        },
+                        {
+                          id: "input",
+                          name: "ใช้น้ำหมัก",
+                          inputKind: "ferment",
+                        },
+                      ].map(({ id, name, inputKind }) => (
+                        <button
+                          className={
+                            "activity-card " +
+                            (draft.context.activity === id &&
+                            (id === "plant" || draft.inputKind === inputKind)
+                              ? "chosen"
+                              : "")
+                          }
+                          key={name}
+                          onClick={() => {
+                            if (
+                              draft.context.activity === id &&
+                              (id === "plant" || draft.inputKind === inputKind)
+                            )
+                              return;
+                            dirty.current = {};
+                            setQuery("");
+                            setTarget(null);
+                            setDraft((d) => ({
+                              ...d,
+                              context: { ...d.context, activity: id },
+                              inputKind: inputKind as LocalDraft["inputKind"],
+                              registry: null,
+                              proposal: null,
+                              proposals: [],
+                              voiceText: undefined,
+                              blob: null,
+                              fields: {
+                                item: null,
+                                quantity: null,
+                                unit: null,
+                                sacks: null,
+                                destination: null,
+                              },
+                              touched: {},
+                              confirmed: false,
+                            }));
+                          }}
+                        >
+                          <Leaf size={24} />
+                          <strong>{name}</strong>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <details className="record-options date-choice">
+                    <summary>
+                      วันที่ทำงาน: {dayLabel(draft.context.activity_date)}
+                    </summary>
+                    <label>
+                      เปลี่ยนวันที่
+                      <input
+                        type="date"
+                        aria-label="วันที่ทำกิจกรรม"
+                        max={workspace.today}
+                        value={draft.context.activity_date}
+                        onChange={(e) => ctx("activity_date", e.target.value)}
+                      />
+                    </label>
+                  </details>
                 </>
               )}
               {draft.step === 3 && (
@@ -1439,250 +1745,13 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                     <MapPin size={17} />
                     {plot?.name}
                     <Leaf size={17} />
-                    {activityNames[draft.context.activity]}
+                    {activityLabel(draft.context.activity, draft.inputKind)}
                     <CalendarDays size={17} />
                     {dayLabel(draft.context.activity_date)}
                   </div>
-                  {["input", "plant"].includes(draft.context.activity) && (
-                    <>
-                      <h2>
-                        <Star size={20} />
-                        รายการโปรด
-                      </h2>
-                      <div className="favorite-buttons">
-                        {favorites.map((f) => (
-                          <button
-                            key={f.id}
-                            className={
-                              "secondary " + (!f.usable ? "unavailable" : "")
-                            }
-                            disabled={!f.usable && !draft.alreadyUsed}
-                            onClick={() => select(f)}
-                          >
-                            <Star size={18} />
-                            <span>
-                              {f.name}
-                              <small>
-                                {f.usable ? "พร้อมใช้" : f.reasons?.join(", ")}
-                              </small>
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                      {recent.length > 0 && (
-                        <details className="recent-list">
-                          <summary>
-                            <History size={18} />
-                            ใช้ล่าสุด (แยกจากรายการโปรด)
-                          </summary>
-                          {recent
-                            .filter((r) => r.category !== "receiving_point")
-                            .map((r) => (
-                              <button
-                                key={r.id}
-                                className="text-button"
-                                onClick={() => select(r)}
-                              >
-                                <Leaf size={16} />
-                                {r.name}
-                              </button>
-                            ))}
-                        </details>
-                      )}
-                      <label className="spaced">
-                        ค้นหารายการจากทะเบียน
-                        <input
-                          value={query}
-                          onChange={(e) => setQuery(e.target.value)}
-                          placeholder="ชื่อ รหัส หรือชื่อเรียกอื่น"
-                        />
-                      </label>
-                      <label className="checkbox">
-                        <input
-                          type="checkbox"
-                          checked={draft.alreadyUsed}
-                          onChange={(e) =>
-                            set({ alreadyUsed: e.target.checked })
-                          }
-                        />
-                        แจ้งสิ่งที่ใช้ไปแล้ว รวมรายการที่ยังไม่อนุมัติ
-                      </label>
-                      <div className="registry-results">
-                        {entries.map((e) => (
-                          <div
-                            className={
-                              "registry-row " +
-                              (draft.registry?.id === e.id ? "chosen" : "")
-                            }
-                            key={e.id}
-                          >
-                            <button
-                              className="registry-select"
-                              onClick={() => select(e)}
-                            >
-                              <Leaf size={20} />
-                              <span>
-                                <strong>{e.name}</strong>
-                                <small>
-                                  {e.formula} ·{" "}
-                                  {e.usable
-                                    ? "พร้อมใช้"
-                                    : e.reasons?.join(", ")}
-                                </small>
-                              </span>
-                              {draft.registry?.id === e.id && (
-                                <Check size={18} />
-                              )}
-                            </button>
-                            <button
-                              className="text-button"
-                              aria-label={"ปักหมุด " + e.name}
-                              onClick={() => void pin(e)}
-                            >
-                              <Star size={18} />
-                              <span>ปักหมุด</span>
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                      <button
-                        className="text-button"
-                        onClick={() => {
-                          set({ registry: null });
-                          field("item", query || draft.fields.item);
-                          setMessage(
-                            "ระบุชื่อที่ใช้จริงได้ รายการนอกทะเบียนจะส่งให้เจ้าหน้าที่ตรวจ",
-                          );
-                        }}
-                      >
-                        <Plus size={17} />
-                        ไม่ใช่รายการเหล่านี้ / ระบุชื่อที่ใช้จริง
-                      </button>
-                      <button
-                        className="text-button"
-                        onClick={() => setRequestNew(true)}
-                      >
-                        <Plus size={17} />
-                        ขอเพิ่มรายการในทะเบียน
-                      </button>
-                    </>
-                  )}
-                  <div className="form-grid spaced">
-                    <label className="wide">
-                      รายการ / ชื่อปัจจัย
-                      <div className="field-with-voice">
-                        <input
-                          aria-label="รายการ"
-                          value={draft.fields.item || ""}
-                          onChange={(e) => {
-                            set({ registry: null });
-                            field("item", e.target.value);
-                          }}
-                        />
-                        <button
-                          className="secondary"
-                          onClick={() => setTarget("item")}
-                        >
-                          <Mic size={17} />
-                          พูดแก้
-                        </button>
-                      </div>
-                    </label>
-                    <label>
-                      ปริมาณ
-                      <div className="field-with-voice">
-                        <input
-                          type="number"
-                          aria-label="ปริมาณ"
-                          min="0.001"
-                          step="any"
-                          inputMode="decimal"
-                          value={draft.fields.quantity ?? ""}
-                          onChange={(e) =>
-                            field(
-                              "quantity",
-                              e.target.value === ""
-                                ? null
-                                : Number(e.target.value),
-                            )
-                          }
-                        />
-                        <button
-                          className="text-button"
-                          onClick={() => setTarget("quantity")}
-                        >
-                          <Mic size={17} />
-                          พูดแก้
-                        </button>
-                      </div>
-                    </label>
-                    <label>
-                      หน่วย
-                      <div className="field-with-voice">
-                        <select
-                          aria-label="หน่วย"
-                          value={draft.fields.unit || ""}
-                          onChange={(e) =>
-                            field("unit", e.target.value || null)
-                          }
-                        >
-                          <option value="">เลือกหน่วย</option>
-                          {(["plant", "harvest", "deliver"].includes(
-                            draft.context.activity,
-                          )
-                            ? ["กิโลกรัม", "กรัม", "ตัน"]
-                            : ["กิโลกรัม", "กรัม", "ตัน", "ลิตร", "มิลลิลิตร"]
-                          ).map((u) => (
-                            <option key={u}>{u}</option>
-                          ))}
-                        </select>
-                        <button
-                          className="text-button"
-                          onClick={() => setTarget("unit")}
-                        >
-                          <Mic size={17} />
-                          พูดแก้
-                        </button>
-                      </div>
-                    </label>
-                    {draft.context.activity === "deliver" && (
-                      <>
-                        <label>
-                          จำนวนกระสอบ (ถ้ามี)
-                          <input
-                            type="number"
-                            min="1"
-                            step="1"
-                            value={draft.fields.sacks ?? ""}
-                            onChange={(e) =>
-                              field(
-                                "sacks",
-                                e.target.value === ""
-                                  ? null
-                                  : Number(e.target.value),
-                              )
-                            }
-                          />
-                        </label>
-                        <label>
-                          จุดรับผลผลิต
-                          <input
-                            list="point-list"
-                            value={draft.fields.destination || ""}
-                            onChange={(e) =>
-                              field("destination", e.target.value)
-                            }
-                          />
-                          <datalist id="point-list">
-                            {entries.map((p) => (
-                              <option key={p.id}>{p.name}</option>
-                            ))}
-                          </datalist>
-                        </label>
-                      </>
-                    )}
-                  </div>
                   <VoiceInput
+                    inputKind={draft.inputKind}
+                    example={speechExample}
                     context={draft.context}
                     blob={draft.blob}
                     onBlob={(b) =>
@@ -1710,14 +1779,28 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                     onDone={() => setTarget(null)}
                   />
                   {draft.proposal && (
-                    <details className="transcript" open>
-                      <summary>
-                        <Leaf size={18} />
-                        ข้อมูลที่ระบบเสนอ
-                      </summary>
+                    <section
+                      className="spoken-review"
+                      aria-label="ตรวจข้อมูลจากคำพูด"
+                    >
+                      <h2>
+                        <CheckCircle2 size={24} /> ได้ยินแล้ว ตรวจข้อมูลนี้
+                      </h2>
+                      <p>
+                        {draft.proposal.item_notice
+                          ? "ตรวจชื่อรายการด้านล่างก่อนกดไปต่อ"
+                          : spokenChanges
+                            ? "บางช่องยังเป็นค่าที่คุณแก้เอง กดปุ่มเพื่อใช้ข้อมูลนี้"
+                            : "ใส่รายละเอียดนี้ให้แล้ว กดไปต่อเพื่อตรวจอีกครั้ง"}
+                      </p>
                       <div className="proposal-grid">
                         {Object.entries(draft.proposal.fields)
-                          .filter(([, v]) => v !== null)
+                          .filter(
+                            ([k, v]) =>
+                              v != null &&
+                              (!draft.proposal.fieldTarget ||
+                                draft.proposal.fieldTarget === k),
+                          )
                           .map(([k, v]) => (
                             <span key={k}>
                               {
@@ -1735,6 +1818,12 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                             </span>
                           ))}
                       </div>
+                      {draft.proposal.item_notice && (
+                        <div className="notice" role="alert">
+                          <AlertCircle size={22} />
+                          <div>{draft.proposal.item_notice}</div>
+                        </div>
+                      )}
                       {draft.proposal.item_candidates?.length > 1 && (
                         <div className="notice">
                           <AlertCircle size={19} />
@@ -1762,21 +1851,297 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                           </div>
                         </div>
                       )}
-                    </details>
+                      {spokenChanges && (
+                        <button
+                          className="primary use-spoken"
+                          onClick={useSpokenDetails}
+                        >
+                          <Check size={24} /> ใช้รายละเอียดจากคำพูด
+                        </button>
+                      )}
+                      <p className="field-help">
+                        แปลง วันที่ และกิจกรรมยังใช้ที่เลือกไว้ หากต่างจากคำพูด
+                        จะให้ตรวจอีกครั้งก่อนส่ง
+                      </p>
+                    </section>
                   )}
-                  <label className="button secondary upload spaced">
-                    <Upload size={18} />
-                    แนบหลักฐาน
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,application/pdf"
-                      onChange={(e) => {
-                        if (e.target.files?.[0])
-                          void uploadEvidence(e.target.files[0]);
-                      }}
-                    />
-                  </label>
-                  <small>แนบแล้ว {draft.evidence.length} ไฟล์</small>
+                  <details
+                    className="manual-entry"
+                    open={manualEntry}
+                    onToggle={(e) => setManualEntry(e.currentTarget.open)}
+                  >
+                    <summary>กรอกเอง / แก้รายละเอียด</summary>
+                    {["input", "plant"].includes(draft.context.activity) && (
+                      <>
+                        <h2>
+                          <Star size={20} />
+                          รายการโปรด
+                        </h2>
+                        <div className="favorite-buttons">
+                          {favorites.map((f) => (
+                            <button
+                              key={f.id}
+                              className={
+                                "secondary " + (!f.usable ? "unavailable" : "")
+                              }
+                              disabled={!f.usable && !draft.alreadyUsed}
+                              onClick={() => select(f)}
+                            >
+                              <Star size={18} />
+                              <span>
+                                {f.name}
+                                <small>
+                                  {f.usable
+                                    ? "พร้อมใช้"
+                                    : f.reasons?.join(", ")}
+                                </small>
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                        {recent.length > 0 && (
+                          <details className="recent-list">
+                            <summary>
+                              <History size={18} />
+                              ใช้ล่าสุด (แยกจากรายการโปรด)
+                            </summary>
+                            {recent
+                              .filter((r) => r.category !== "receiving_point")
+                              .map((r) => (
+                                <button
+                                  key={r.id}
+                                  className="text-button"
+                                  onClick={() => select(r)}
+                                >
+                                  <Leaf size={16} />
+                                  {r.name}
+                                </button>
+                              ))}
+                          </details>
+                        )}
+                        <details className="registry-picker">
+                          <summary>
+                            <BookOpen size={24} />{" "}
+                            {draft.context.activity === "plant"
+                              ? "เลือกเมล็ดพันธุ์ / ค้นหารายการ"
+                              : draft.inputKind === "fertilizer"
+                                ? "เลือกปุ๋ย / ค้นหารายการ"
+                                : draft.inputKind === "ferment"
+                                  ? "เลือกน้ำหมัก / ค้นหารายการ"
+                                  : "เลือกปุ๋ยหรือน้ำหมัก / ค้นหารายการ"}
+                          </summary>
+                          <label className="spaced">
+                            ค้นหารายการจากทะเบียน
+                            <input
+                              value={query}
+                              onChange={(e) => setQuery(e.target.value)}
+                              placeholder="ชื่อ รหัส หรือชื่อเรียกอื่น"
+                            />
+                          </label>
+                          <label className="checkbox">
+                            <input
+                              type="checkbox"
+                              checked={draft.alreadyUsed}
+                              onChange={(e) =>
+                                set({ alreadyUsed: e.target.checked })
+                              }
+                            />
+                            แจ้งสิ่งที่ใช้ไปแล้ว รวมรายการที่ยังไม่อนุมัติ
+                          </label>
+                          <div className="registry-results">
+                            {entries.map((e) => (
+                              <div
+                                className={
+                                  "registry-row " +
+                                  (draft.registry?.id === e.id ? "chosen" : "")
+                                }
+                                key={e.id}
+                              >
+                                <button
+                                  className="registry-select"
+                                  onClick={() => select(e)}
+                                >
+                                  <Leaf size={20} />
+                                  <span>
+                                    <strong>{e.name}</strong>
+                                    <small>
+                                      {e.formula} ·{" "}
+                                      {e.usable
+                                        ? "พร้อมใช้"
+                                        : e.reasons?.join(", ")}
+                                    </small>
+                                  </span>
+                                  {draft.registry?.id === e.id && (
+                                    <Check size={18} />
+                                  )}
+                                </button>
+                                <button
+                                  className="text-button"
+                                  aria-label={"ปักหมุด " + e.name}
+                                  onClick={() => void pin(e)}
+                                >
+                                  <Star size={18} />
+                                  <span>ปักหมุด</span>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                          <button
+                            className="text-button"
+                            onClick={() => {
+                              set({ registry: null });
+                              field("item", query || draft.fields.item);
+                              setMessage(
+                                "ระบุชื่อที่ใช้จริงได้ รายการนอกทะเบียนจะส่งให้เจ้าหน้าที่ตรวจ",
+                              );
+                            }}
+                          >
+                            <Plus size={17} />
+                            ไม่ใช่รายการเหล่านี้ / ระบุชื่อที่ใช้จริง
+                          </button>
+                          <button
+                            className="text-button"
+                            onClick={() => setRequestNew(true)}
+                          >
+                            <Plus size={17} />
+                            ขอเพิ่มรายการในทะเบียน
+                          </button>
+                        </details>
+                      </>
+                    )}
+                    <div className="form-grid spaced">
+                      <label className="wide">
+                        <span>{itemLabel}</span>
+                        <div className="field-with-voice">
+                          <input
+                            aria-label="รายการ"
+                            value={draft.fields.item || ""}
+                            onChange={(e) => {
+                              set({ registry: null });
+                              field("item", e.target.value);
+                            }}
+                          />
+                        </div>
+                        {["harvest", "deliver"].includes(
+                          draft.context.activity,
+                        ) && (
+                          <span className="field-help">
+                            เติมชื่อพืชจากรอบปลูกนี้ให้แล้ว หากไม่ตรง
+                            พิมพ์แก้ได้
+                          </span>
+                        )}
+                      </label>
+                      <label>
+                        ปริมาณ
+                        <div className="field-with-voice">
+                          <input
+                            type="number"
+                            aria-label="ปริมาณ"
+                            min="0.001"
+                            step="any"
+                            inputMode="decimal"
+                            value={draft.fields.quantity ?? ""}
+                            onChange={(e) =>
+                              field(
+                                "quantity",
+                                e.target.value === ""
+                                  ? null
+                                  : Number(e.target.value),
+                              )
+                            }
+                          />
+                        </div>
+                      </label>
+                      <label>
+                        หน่วย
+                        <div className="field-with-voice">
+                          <select
+                            aria-label="หน่วย"
+                            value={draft.fields.unit || ""}
+                            onChange={(e) =>
+                              field("unit", e.target.value || null)
+                            }
+                          >
+                            <option value="">เลือกหน่วย</option>
+                            {(["plant", "harvest", "deliver"].includes(
+                              draft.context.activity,
+                            )
+                              ? ["กิโลกรัม", "กรัม", "ตัน"]
+                              : ["กิโลกรัม", "กรัม", "ตัน", "ลิตร", "มิลลิลิตร"]
+                            ).map((u) => (
+                              <option key={u}>{u}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </label>
+                      {draft.context.activity === "deliver" && (
+                        <>
+                          <label>
+                            จำนวนกระสอบ (ถ้ามี)
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              value={draft.fields.sacks ?? ""}
+                              onChange={(e) =>
+                                field(
+                                  "sacks",
+                                  e.target.value === ""
+                                    ? null
+                                    : Number(e.target.value),
+                                )
+                              }
+                            />
+                          </label>
+                          <label>
+                            จุดรับผลผลิต
+                            <input
+                              list="point-list"
+                              value={draft.fields.destination || ""}
+                              onChange={(e) =>
+                                field("destination", e.target.value)
+                              }
+                            />
+                            <datalist id="point-list">
+                              {entries.map((p) => (
+                                <option key={p.id}>{p.name}</option>
+                              ))}
+                            </datalist>
+                          </label>
+                        </>
+                      )}
+                    </div>
+                  </details>
+                  <details className="record-options">
+                    <summary>ตัวเลือกเพิ่มเติม</summary>
+                    <label>
+                      พูดแก้เฉพาะช่อง
+                      <select
+                        aria-label="เลือกช่องที่ต้องการพูดแก้"
+                        value={target || ""}
+                        onChange={(e) => setTarget(e.target.value || null)}
+                      >
+                        <option value="">เลือกช่องที่ต้องการแก้</option>
+                        <option value="item">{itemLabel}</option>
+                        <option value="quantity">ปริมาณ</option>
+                        <option value="unit">หน่วย</option>
+                        <option value="activity_date">วันที่</option>
+                      </select>
+                    </label>
+                    <label className="button secondary upload spaced">
+                      <Upload size={18} />
+                      แนบหลักฐาน
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,application/pdf"
+                        onChange={(e) => {
+                          if (e.target.files?.[0])
+                            void uploadEvidence(e.target.files[0]);
+                        }}
+                      />
+                    </label>
+                    <small>แนบแล้ว {draft.evidence.length} ไฟล์</small>
+                  </details>
                 </>
               )}
               {draft.step === 4 && (
@@ -1798,7 +2163,9 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                     </span>
                     <span>
                       กิจกรรม
-                      <strong>{activityNames[draft.context.activity]}</strong>
+                      <strong>
+                        {activityLabel(draft.context.activity, draft.inputKind)}
+                      </strong>
                     </span>
                     <span>
                       รายการ<strong>{draft.fields.item}</strong>
@@ -1815,27 +2182,34 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                       </span>
                     )}
                   </div>
-                  <label className="spaced">
-                    วันที่ทำกิจกรรม
-                    <div className="field-with-voice">
-                      <input
-                        type="date"
-                        max={workspace.today}
-                        value={draft.context.activity_date}
-                        onChange={(e) => ctx("activity_date", e.target.value)}
-                      />
-                      <button
-                        className="secondary"
-                        onClick={() => {
-                          setTarget("activity_date");
-                          set({ step: 3 });
-                        }}
-                      >
-                        <Mic size={17} />
-                        พูดแก้
-                      </button>
-                    </div>
-                  </label>
+                  <details className="record-options">
+                    <summary>แก้วันที่ / ฟังสรุป</summary>
+                    <label className="spaced">
+                      วันที่ทำกิจกรรม
+                      <div className="field-with-voice">
+                        <input
+                          type="date"
+                          max={workspace.today}
+                          value={draft.context.activity_date}
+                          onChange={(e) => ctx("activity_date", e.target.value)}
+                        />
+                        <button
+                          className="secondary"
+                          onClick={() => {
+                            setTarget("activity_date");
+                            set({ step: 3 });
+                          }}
+                        >
+                          <Mic size={17} />
+                          พูดแก้
+                        </button>
+                      </div>
+                    </label>
+                    <button className="secondary spaced" onClick={read}>
+                      <Volume2 size={22} /> อ่านสรุปข้อมูลล่าสุด
+                    </button>
+                    {readMessage && <p className="muted">{readMessage}</p>}
+                  </details>
                   {needsConfirm && (
                     <div className="conflict-box">
                       <strong>
@@ -1873,8 +2247,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                                   draft.proposal.suggested_context.plot_id,
                               );
                               if (p) {
-                                ctx("plot_id", p.id);
-                                ctx("cycle_id", p.cycle_id);
+                                chooseGrowingContext(p.id, p.cycle_id);
                               }
                             }}
                           >
@@ -1891,23 +2264,16 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                       {draft.proposal.suggested_context?.activity &&
                         draft.proposal.suggested_context.activity !==
                           draft.context.activity && (
-                          <button
-                            className="secondary"
-                            onClick={() => {
-                              ctx(
-                                "activity",
-                                draft.proposal.suggested_context.activity,
-                              );
-                              set({ registry: null, step: 3 });
-                            }}
-                          >
-                            ใช้กิจกรรมในคำพูด{" "}
+                          <p>
+                            คำพูดกล่าวถึง
                             {
                               activityNames[
                                 draft.proposal.suggested_context.activity
                               ]
-                            }
-                          </button>
+                            }{" "}
+                            หากเลือกงานไม่ตรง ให้ย้อนกลับไปเลือกงานที่ถูกต้อง
+                            เก็บเกี่ยวและส่งผลผลิตให้เลือกจากรายการเดิมที่หน้าแรก
+                          </p>
                         )}
                       <label className="checkbox">
                         <input
@@ -1919,11 +2285,6 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                       </label>
                     </div>
                   )}
-                  <button className="secondary spaced" onClick={read}>
-                    <Volume2 size={19} />
-                    อ่านสรุปข้อมูลล่าสุด
-                  </button>
-                  {readMessage && <p className="muted">{readMessage}</p>}
                   <div className="notice">
                     <Send size={19} />
                     ส่งให้ทีมส่งเสริมตรวจความครบ
@@ -1931,14 +2292,32 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                   </div>
                 </>
               )}
+              {draft.step === 3 && missingDetails.length > 0 && (
+                <p className="missing-details" role="status">
+                  ยังขาด{missingDetails.join(" และ ")} — พูดให้ครบ หรือเปิด
+                  “กรอกเอง / แก้รายละเอียด”
+                </p>
+              )}
               <div className="panel-actions">
                 <button
                   className="secondary"
-                  onClick={() =>
+                  onClick={() => {
+                    if (draft.quickStart && draft.step === 3) {
+                      setWorkList(
+                        draft.context.activity === "harvest"
+                          ? "plant"
+                          : "harvest",
+                      );
+                      if (user.role === "extension") setChoosingWork(true);
+                      else navigate("home");
+                      return;
+                    }
                     draft.step === 1
-                      ? navigate("home")
-                      : set({ step: draft.step - 1 })
-                  }
+                      ? user.role === "extension"
+                        ? setChoosingWork(true)
+                        : navigate("home")
+                      : set({ step: draft.step - 1 });
+                  }}
                 >
                   <ArrowLeft size={18} />
                   ย้อนกลับ
@@ -1950,6 +2329,9 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                       !draft.context.plot_id ||
                       !draft.context.cycle_id ||
                       !draft.context.activity_date ||
+                      (draft.step === 2 &&
+                        draft.context.activity === "input" &&
+                        !draft.inputKind) ||
                       (draft.step === 3 && !valid)
                     }
                     onClick={() => set({ step: draft.step + 1 })}

@@ -42,6 +42,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1 -Service asr
 
 ตั้ง hosted: ASR_PROVIDER=hosted ใช้ model ID typhoon-isan-asr-realtime ผ่าน https://api.opentyphoon.ai/v1/audio/transcriptions ตรวจรายการโมเดลของบัญชีและเรียกจริงผ่านเมื่อ 22 ต.ค. 2026 สิทธิ์และโควตาบัญชีอาจเปลี่ยนได้ หากเดิมมี worker local ให้หยุดแยกด้วย stop.ps1 -Service asr; start แบบ hosted จะไม่เปิด worker ใหม่
 
+สถานะเครื่องพัฒนาเมื่อ 22 ต.ค. 2026: เปลี่ยน `.env` เป็น hosted และ restart เว็บแล้ว หยุด local worker แล้ว ทดสอบผ่านเว็บด้วย `data/test-audio/cv_test.wav` (6.91 วินาที) สำเร็จประมาณ 1.2 วินาที ผลอยู่ `data/hosted-switch-smoke.json`; `/api/health` รายงาน `ready`, `Typhoon hosted API`, `typhoon-isan-asr-realtime` การใช้งานโหมดนี้ต้องมีอินเทอร์เน็ตและส่งไฟล์เสียงไปประมวลผลที่ Typhoon
+
 เอกสารผู้ให้บริการ: [ASR API](https://docs.opentyphoon.ai/en/asr/), [Models](https://docs.opentyphoon.ai/en/models/), [Isan Whisper checkpoint](https://huggingface.co/typhoon-ai/typhoon-isan-asr-whisper) รายการรุ่นในเอกสารทั่วไปอาจไม่ตรงสิทธิ์บัญชี จึงต้องทดสอบรุ่นที่ร้องขอจริง ไม่ใช้รุ่นทั่วไปแล้วติดป้าย Isan
 
 ## Monitor

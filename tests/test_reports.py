@@ -53,3 +53,21 @@ def test_export_formula_injection_stays_text():
     from backend.reports import workbook_bytes
     cells=workbook_cells(workbook_bytes('ทดสอบ',['ชื่อ','ปริมาณ'],[['=1+1',12.25]]))
     assert cells['A4']=="'=1+1" and cells['B4']=='12.25'
+
+
+def test_auditor_can_export_shared_registry_audit_and_precise_care_labels(client):
+    login(client,'farmer-1')
+    a=submit(client,ok(create(client,registry_id='liq-01')))
+    login(client,'manager-1')
+    registry=next(r for r in ok(client.get('/api/registry?activity=all&include_unapproved=true')) if r['id']=='liq-01')
+    ok(client.post('/api/registry/liq-01/decision',json={'version':registry['version'],'action':'edit','reason':'ตรวจทะเบียนกลางสำหรับผู้ตรวจภายนอก','fields':{}}))
+    login(client,'auditor-1')
+    assert client.get('/api/audit/registry/liq-01').status_code==200
+    audit=str(workbook_cells(client.get('/api/reports/audit.xlsx').content))
+    assert 'ตรวจทะเบียนกลางสำหรับผู้ตรวจภายนอก' in audit
+    approved=str(workbook_cells(client.get('/api/reports/audit.xlsx?status=approved').content))
+    assert 'ตรวจทะเบียนกลางสำหรับผู้ตรวจภายนอก' in approved
+    scoped=str(workbook_cells(client.get('/api/reports/audit.xlsx?member_id=member-demo-01').content))
+    assert 'ตรวจทะเบียนกลางสำหรับผู้ตรวจภายนอก' not in scoped
+    report=list(workbook_cells(client.get('/api/reports/activities.xlsx').content).values())
+    assert a['id'] in report and 'ใช้น้ำหมัก' in report

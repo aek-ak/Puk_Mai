@@ -94,6 +94,22 @@ test("choosing the technical demo account opens the monitor immediately", async 
   page,
 }) => {
   await page.goto("/demo");
+  await expect(page.getByText("ผู้ดูแลระบบสาธิต", { exact: true })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "เกษตรกร", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "เลือกผู้ใช้งาน", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".demo-account")).toHaveCount(6);
+  await expect(page.getByText("ผู้ดูแลระบบสาธิต", { exact: true })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "เปลี่ยนบทบาท", exact: true }).click();
+  await page
+    .getByRole("button", { name: "ผู้ดูแลเทคนิค", exact: true })
+    .click();
+  await expect(page.locator(".demo-account")).toHaveCount(1);
   await page
     .getByRole("button", { name: /ผู้ดูแลระบบสาธิต ผู้ดูแลเทคนิค/ })
     .click();

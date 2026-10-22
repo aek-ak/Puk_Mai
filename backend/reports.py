@@ -6,7 +6,7 @@ from xml.sax.saxutils import escape
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from backend.demo import STATUS_NAMES
-from backend.domain import ACTIVITIES
+from backend.domain import activity_label
 from backend.ics import now
 
 TITLES={'activities':'สมุดกิจกรรมรายแปลง','queue':'รายการรอตรวจ','lots':'รายงานล็อตและต้นทาง','audit':'ประวัติแก้ไข'}
@@ -21,7 +21,7 @@ def report_data(service,user,kind,filters):
         users={u['id']:u['name'] for u in service.all(c,'user')}
         if kind=='activities':
             headers=['รหัสกิจกรรม','สมาชิก','แปลง','รอบผลิต','วันที่ทำ','กิจกรรม','รายการ','ปริมาณ','หน่วย','สถานะ','ผู้บันทึก','ทะเบียนเวอร์ชัน']
-            rows=[[a['id'],members[a['member_id']],a['plot']['name'],a['cycle']['name'],a['context']['activity_date'],ACTIVITIES[a['context']['activity']],a['fields']['item'],a['fields']['quantity'],a['fields']['unit'],STATUS_NAMES[a['status']],users.get(a['recorded_by'],a['recorded_by']),a.get('registry_version')] for a in service.all(c,'activity') if match(a)]
+            rows=[[a['id'],members[a['member_id']],a['plot']['name'],a['cycle']['name'],a['context']['activity_date'],activity_label(a),a['fields']['item'],a['fields']['quantity'],a['fields']['unit'],STATUS_NAMES[a['status']],users.get(a['recorded_by'],a['recorded_by']),a.get('registry_version')] for a in service.all(c,'activity') if match(a)]
         elif kind=='queue':
             headers=['รหัสงาน','ประเภท','สมาชิก','รายการ','สถานะ','ผู้รับผิดชอบ','เหตุผล/สิ่งที่ต้องตรวจ','ครบกำหนด']
             rows=[]
@@ -48,7 +48,8 @@ def report_data(service,user,kind,filters):
                 if r[0] not in ('activity','input_request','nonconformity','receipt','lot','amendment','registry','settings'):continue
                 obj=json.loads(r[7]) if r[7] else json.loads(r[6] or '{}')
                 if r[0] in ('registry','settings'):
-                    if user['role'] not in ('manager','auditor') or user['role']=='auditor':continue
+                    if user['role'] not in ('manager','auditor') or any(filters.get(k) for k in ('member_id','plot_id','cycle_id','assigned_to')):continue
+                    if filters.get('status') and obj.get('status')!=filters['status']:continue
                 elif not match(obj):continue
                 rows.append([r[8],r[0],r[1],users.get(r[2],r[2]),r[3],r[4],r[5],r[6] or '',r[7] or ''])
     return headers,rows

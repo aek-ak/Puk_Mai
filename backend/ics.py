@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, Upload
 from fastapi.responses import FileResponse
 from pydantic import Field, field_validator
 from backend.demo import demo_data, ROLE_NAMES, STATUS_NAMES
-from backend.domain import BKK, Context, Fields, StrictModel, missing_fields
+from backend.domain import BKK, Context, Fields, StrictModel, missing_fields, input_categories
 
 def now(): return datetime.now(BKK).isoformat()
 def uid(): return str(uuid.uuid4())
@@ -26,6 +26,7 @@ class Login(StrictModel):
 
 class ActivityInput(StrictModel):
     context: Context
+    input_kind: Literal['fertilizer','ferment'] | None = None
     fields: Fields
     client_request_id: str = Field(min_length=8, max_length=120)
     registry_id: str | None = None
@@ -277,6 +278,7 @@ class ICS:
     def activity_new(self,c,user,body:ActivityInput):
         self.role(user,'farmer','extension')
         raw=body.model_dump(mode='json')
+        if raw.get('input_kind') is None:raw.pop('input_kind',None)
         existing=self.idempotent(c,user,body.client_request_id,'activity',raw)
         if existing:return self.get(c,'activity',existing)
         plot,cycle=self.validate_context(c,user,body.context,body.member_id,write=True)
@@ -284,7 +286,7 @@ class ICS:
         if body.registry_id:
             registry=self.get(c,'registry',body.registry_id)
             if body.registry_version is not None and body.registry_version!=registry['version']:fail(409,'ทะเบียนเปลี่ยนแล้ว กรุณาเลือกและตรวจรายการอีกครั้ง')
-            allowed=['seed'] if body.context.activity=='plant' else ['fertilizer','ferment','other']
+            allowed=input_categories(body.context.activity, body.input_kind)
             if body.context.activity not in ('plant','input') or registry['category'] not in allowed: fail(422,'ประเภทรายการไม่ตรงกับกิจกรรม')
             fields['item']=registry['name']
             if not body.already_used and not self.registry_use(registry,cycle,body.context.activity_date.isoformat())['usable']: fail(422,'ยังเลือกใช้งานใหม่เป็นรายการอนุมัติไม่ได้ ให้เลือกแจ้งสิ่งที่ใช้ไปแล้วหากต้องการบันทึกตามจริง')
@@ -298,6 +300,8 @@ class ICS:
         if context['activity'] in ('harvest','deliver') and not fields['item']:fields['item']=cycle['crop']
         obj={'id':uid(),'member_id':plot['member_id'],'area_id':plot['area_id'],'plot':plot,'cycle':cycle,'context':context,'fields':fields,'registry_id':registry['id'] if registry else None,'registry_snapshot':registry,'registry_version':registry['version'] if registry else None,'already_used':body.already_used,'original_transcript':proposal['source']['text'] if proposal else '', 'ai_proposal':proposal['fields'] if proposal else None,'asr_model_id':proposal['source'].get('model_id') if proposal else None,'text_model_id':proposal.get('text_meta',{}).get('model_id') if proposal and proposal.get('text_meta') else None,'recorded_by':user['id'],'submitted_by':None,'status':'draft','assigned_to':user['id'],'evidence':body.evidence,'note':body.note,'created_at':now(),'demo':True,'rule_flags':[],'review_acknowledged':False}
         obj['proposal_history']=[{'source':p['source'],'fields':p['fields'],'context':p['context'],'text_meta':p.get('text_meta')} for p in proposals]
+        if body.input_kind and body.context.activity != 'input':fail(422,'ประเภทปุ๋ยหรือน้ำหมักใช้กับกิจกรรมดูแลแปลงเท่านั้น')
+        obj['input_kind']=body.input_kind
         obj=self.put(c,'activity',obj,user,'created')
         self.remember(c,user,body.client_request_id,'activity',raw,obj['id'])
         return obj
@@ -320,7 +324,7 @@ class ICS:
             if 'registry_id' in cmd.fields:
                 rid=cmd.fields['registry_id']; registry=self.get(c,'registry',rid) if rid else None
                 if registry:
-                    allowed=['seed'] if obj['context']['activity']=='plant' else ['fertilizer','ferment','other']
+                    allowed=input_categories(obj['context']['activity'],cmd.fields.get('input_kind',old.get('input_kind')))
                     if obj['context']['activity'] not in ('plant','input') or registry['category'] not in allowed:fail(422,'ประเภทรายการไม่ตรงกับกิจกรรม')
                 obj.update(registry_id=rid,registry_snapshot=registry,registry_version=registry['version'] if registry else None)
                 if registry:obj['fields']['item']=registry['name']
@@ -328,6 +332,10 @@ class ICS:
                 obj.update(registry_id=None,registry_snapshot=None,registry_version=None)
             obj['evidence']=cmd.fields.get('evidence',old['evidence'])
             obj['note']=str(cmd.fields.get('note',old.get('note','')))[:1500]
+            kind=cmd.fields.get('input_kind',old.get('input_kind')) if obj['context']['activity']=='input' else None
+            if kind not in (None,'fertilizer','ferment'):fail(422,'ประเภทการดูแลแปลงไม่ถูกต้อง')
+            if obj.get('registry_snapshot') and obj['registry_snapshot']['category'] not in input_categories(obj['context']['activity'],kind):fail(422,'ประเภทรายการไม่ตรงกับกิจกรรม')
+            obj['input_kind']=kind
         elif action=='submit':
             self.role(user,'farmer','extension')
             if status not in ('draft','returned'):fail(409,'ส่งรายการนี้แล้ว ไม่สามารถส่งซ้ำด้วยเวอร์ชันเดิม')
@@ -487,15 +495,13 @@ class ICS:
                 return {'user':user,'members':members,'plots':plots,'cycles':cycles,'people':people,'settings':self.get(c,'settings','rules'),'status_names':STATUS_NAMES,'today':datetime.now(BKK).date().isoformat(),'demo_mode':self.demo_mode()}
 
         @router.get('/registry')
-        def registry(q:str='',plot_id:str|None=None,activity:str='input',include_unapproved:bool=False,day:str|None=None,user=auth):
+        def registry(q:str='',plot_id:str|None=None,activity:str='input',include_unapproved:bool=False,day:str|None=None,input_kind:Literal['fertilizer','ferment']|None=None,user=auth):
             with self.db() as c:
                 cycle=None
                 if plot_id:
                     plot=self.get(c,'plot',plot_id);self.scope(user,plot);cycle=self.get(c,'cycle',plot['cycle_id'])
                 entries=self.all(c,'registry')
-                if activity=='plant':entries=[e for e in entries if e['category']=='seed']
-                elif activity=='input':entries=[e for e in entries if e['category'] in ('fertilizer','ferment','other')]
-                elif activity=='deliver':entries=[e for e in entries if e['category']=='receiving_point']
+                if activity in ('plant','input','deliver'):entries=[e for e in entries if e['category'] in input_categories(activity,input_kind)]
                 if q:entries=self.matches(entries,q)
                 data=[{**e,**self.registry_use(e,cycle,day or datetime.now(BKK).date().isoformat())} for e in entries]
                 if not include_unapproved:data=[e for e in data if e['usable']]
@@ -515,13 +521,13 @@ class ICS:
                 return self.put(c,'registry',obj,user,cmd.action,cmd.reason,old)
 
         @router.get('/favorites')
-        def favorites(plot_id:str|None=None,activity:str='input',user=auth):
+        def favorites(plot_id:str|None=None,activity:str='input',input_kind:Literal['fertilizer','ferment']|None=None,user=auth):
             with self.db() as c:
                 cycle=None
                 if plot_id:
                     plot=self.get(c,'plot',plot_id);self.scope(user,plot);cycle=self.get(c,'cycle',plot['cycle_id'])
                 entries=[self.get(c,'registry',r[0]) for r in c.execute('SELECT registry_id FROM ics_favorites WHERE user_id=? ORDER BY created_at',(user['id'],))]
-                allowed=['seed','fertilizer','ferment','other'] if activity=='all' else ['seed'] if activity=='plant' else ['fertilizer','ferment','other']
+                allowed=['seed','fertilizer','ferment','other'] if activity=='all' else input_categories(activity,input_kind)
                 return [{**e,**self.registry_use(e,cycle,datetime.now(BKK).date().isoformat())} for e in entries if e['category'] in allowed]
 
         @router.post('/favorites')
@@ -757,7 +763,8 @@ class ICS:
             if kind not in allowed:fail(404,'ไม่พบประเภทงาน')
             with self.db() as c:
                 data=[o for o in self.all(c,kind) if self.visible(user,o)]
-                if kind=='receipt':data=[{**o,'current_hold_reasons':self.receipt_holds(c,o)} for o in data]
+                if kind=='receipt':
+                    data=[{**o,'current_hold_reasons':self.receipt_holds(c,o),'status':'held' if self.receipt_holds(c,o) or (o.get('release_required') and not o.get('released_by')) else 'received'} for o in data]
                 return data
 
         @router.get('/tasks')

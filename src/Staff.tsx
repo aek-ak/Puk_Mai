@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ClipboardList,
   Users,
@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import {
   api,
-  activityNames,
+  activityLabel,
   dayLabel,
   Entity,
   statuses,
@@ -81,39 +81,88 @@ export default function Staff({
     [report, setReport] = useState("activities"),
     [settings, setSettings] = useState(workspace.settings);
   const role = workspace.user.role;
+  const loadSequence = useRef(0);
+  const eligibleActivity = (item: Entity) =>
+    item.assigned_to === workspace.user.id &&
+    (
+      {
+        extension: "submitted",
+        inspector: "extension_reviewed",
+        manager: "inspected",
+      } as Record<string, string>
+    )[role] === item.status;
   const load = async () => {
+    const sequence = ++loadSequence.current;
     try {
       const [queue, acts] = await Promise.all([
         api("/tasks"),
         api<Entity[]>("/activities"),
       ]);
+      const itemPath: Record<string, string> = {
+        requests: "/work/input_request",
+        inspections: "/work/nonconformity",
+        registry: "/registry?activity=all&include_unapproved=true",
+        amendments: "/work/amendment",
+      };
+      const nextItems = itemPath[view]
+        ? await api<Entity[]>(itemPath[view])
+        : [];
+      const inventory =
+        view === "receiving"
+          ? await Promise.all([
+              api<Entity[]>("/work/receipt"),
+              api<Entity[]>("/work/lot"),
+              api<Entity[]>("/inventory"),
+            ])
+          : null;
+      if (sequence !== loadSequence.current) return;
       setTasks(queue.tasks);
       setCounts(queue.counts);
       setActivities(acts);
-      if (view === "requests") setItems(await api("/work/input_request"));
-      if (view === "inspections") setItems(await api("/work/nonconformity"));
-      if (view === "registry")
-        setItems(await api("/registry?activity=all&include_unapproved=true"));
-      if (view === "amendments") setItems(await api("/work/amendment"));
-      if (view === "receiving") {
-        const [r, l, b] = await Promise.all([
-          api<Entity[]>("/work/receipt"),
-          api<Entity[]>("/work/lot"),
-          api<Entity[]>("/inventory"),
-        ]);
-        setReceipts(r);
-        setLots(l);
-        setBags(b);
+      setItems(nextItems);
+      setSelectedIds((ids) =>
+        ids.filter((id) =>
+          queue.tasks.some(
+            (t: Entity) =>
+              t.kind === "activity" && t.id === id && eligibleActivity(t),
+          ),
+        ),
+      );
+      if (inventory) {
+        setReceipts(inventory[0]);
+        setLots(inventory[1]);
+        setBags(inventory[2]);
       }
     } catch (e) {
-      setMessage((e as Error).message);
+      if (sequence === loadSequence.current) setMessage((e as Error).message);
     }
   };
   useEffect(() => {
     setSelected(null);
     setTrace(null);
-    void load();
+    setItems([]);
+    setSelectedIds([]);
+    setMessage("");
   }, [view]);
+  useEffect(() => {
+    void load();
+    return () => {
+      loadSequence.current++;
+    };
+  }, [view, workspace]);
+  useEffect(() => {
+    setSelectedIds([]);
+    setBatchAck(false);
+  }, [
+    filters.member,
+    filters.plot,
+    filters.cycle,
+    filters.status,
+    filters.assignee,
+  ]);
+  useEffect(() => {
+    setBatchAck(false);
+  }, [selectedIds]);
   const changed = (result: Entity) => {
     setSelected((s) => (s ? { ...s, item: result } : null));
     void load();
@@ -138,7 +187,14 @@ export default function Staff({
       <select
         aria-label="กรองสมาชิก"
         value={filters.member}
-        onChange={(e) => setFilters((f) => ({ ...f, member: e.target.value }))}
+        onChange={(e) =>
+          setFilters((f) => ({
+            ...f,
+            member: e.target.value,
+            plot: "",
+            cycle: "",
+          }))
+        }
       >
         <option value="">สมาชิกทั้งหมด</option>
         {workspace.members.map((m) => (
@@ -150,7 +206,9 @@ export default function Staff({
       <select
         aria-label="กรองแปลง"
         value={filters.plot}
-        onChange={(e) => setFilters((f) => ({ ...f, plot: e.target.value }))}
+        onChange={(e) =>
+          setFilters((f) => ({ ...f, plot: e.target.value, cycle: "" }))
+        }
       >
         <option value="">แปลงทั้งหมด</option>
         {workspace.plots
@@ -168,7 +226,11 @@ export default function Staff({
       >
         <option value="">ทุกรอบการผลิต</option>
         {workspace.cycles
-          .filter((c) => !filters.plot || c.plot_id === filters.plot)
+          .filter(
+            (c) =>
+              (!filters.plot || c.plot_id === filters.plot) &&
+              (!filters.member || c.member_id === filters.member),
+          )
           .map((c) => (
             <option key={c.id} value={c.id}>
               {c.name} · {c.plot_id}
@@ -205,7 +267,7 @@ export default function Staff({
   );
   const card = (item: Entity, kind: string) => (
     <div className="staff-work-row" key={item.id}>
-      {kind === "activity" && role !== "auditor" && (
+      {kind === "activity" && view === "tasks" && eligibleActivity(item) && (
         <label className="checkbox compact-check">
           <input
             type="checkbox"
@@ -242,7 +304,7 @@ export default function Staff({
           </h3>
           <p>
             {item.context
-              ? `${activityNames[item.context.activity]} · ${item.fields.quantity} ${item.fields.unit} · ${dayLabel(item.context.activity_date)}`
+              ? `${activityLabel(item.context.activity, item.input_kind || item.registry_snapshot?.category)} · ${item.fields.quantity} ${item.fields.unit} · ${dayLabel(item.context.activity_date)}`
               : item.purpose || item.reason || ""}
           </p>
           <span className="status-pill">{statuses[item.status]}</span>
@@ -550,6 +612,7 @@ export default function Staff({
                           setNc((n) => ({
                             ...n,
                             plot_id: p?.id || "",
+                            activity_id: null,
                             cycle_id: p?.cycle_id || "",
                             assignee_id:
                               workspace.people.find(
@@ -581,13 +644,17 @@ export default function Staff({
                           .filter(
                             (a) =>
                               a.plot.id === nc.plot_id &&
+                              a.cycle.id === nc.cycle_id &&
                               (!["inspector"].includes(role) ||
                                 a.assigned_to === workspace.user.id),
                           )
                           .map((a) => (
                             <option key={a.id} value={a.id}>
-                              {activityNames[a.context.activity]} ·{" "}
-                              {a.fields.item}
+                              {activityLabel(
+                                a.context.activity,
+                                a.input_kind || a.registry_snapshot?.category,
+                              )}{" "}
+                              · {a.fields.item}
                             </option>
                           ))}
                       </select>
@@ -610,8 +677,19 @@ export default function Staff({
                         }
                       >
                         {workspace.people
-                          .filter((u) =>
-                            ["farmer", "extension"].includes(u.role),
+                          .filter(
+                            (u) =>
+                              (u.role === "farmer" &&
+                                u.member_id ===
+                                  workspace.plots.find(
+                                    (p) => p.id === nc.plot_id,
+                                  )?.member_id) ||
+                              (u.role === "extension" &&
+                                u.areas.includes(
+                                  workspace.plots.find(
+                                    (p) => p.id === nc.plot_id,
+                                  )?.area_id,
+                                )),
                           )
                           .map((u) => (
                             <option key={u.id} value={u.id}>

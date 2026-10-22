@@ -14,6 +14,7 @@ from backend.domain import BKK, Context, Fields, Extraction, conflict_checks
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, 'DB_PATH', tmp_path / 'test.sqlite3')
     monkeypatch.delenv('TYPHOON_API_KEY', raising=False)
+    monkeypatch.setenv('ASR_PROVIDER', 'local')
     monkeypatch.setattr(main, 'text_monitor', RuntimeMonitor())
     with TestClient(main.app) as c:
         c.post('/api/auth/demo-login',json={'user_id':'farmer-1'})
@@ -110,7 +111,8 @@ def test_extraction_schema_original_and_ambiguity(client, monkeypatch):
     r = client.post('/api/drafts', json={'context':context(),'text':raw}).json()
     assert r['fields']['quantity'] == 20
     assert r['fields']['item'] is None
-    assert len(r['item_candidates']) == 2
+    assert {'น้ำหมักหอยเชอรี่','น้ำหมักปลา'} <= set(r['item_candidates'])
+    assert all(e['category']=='ferment' for e in r['registry_candidates'])
     assert r['source']['text'] == raw
     assert 'confidence' not in r
 
@@ -211,3 +213,61 @@ def test_shared_alias_cannot_be_resolved_by_llm_guess(client,monkeypatch):
     assert r['fields']['item'] is None and len(r['registry_candidates'])==2
     r=client.post('/api/drafts',json={'context':context(),'text':'ใส่ปุ๋ยหมักสูตรพืชยี่สิบโล'}).json()
     assert r['fields']['item']=='ปุ๋ยหมักสูตรพืช' and len(r['registry_candidates'])==1
+
+
+def test_care_extraction_uses_selected_input_category(client,monkeypatch):
+    async def completion(messages,*args,**kwargs):
+        request=json.loads(messages[-1]['content'])
+        assert request['registry_demo'] and all(e['category']=='fertilizer' for e in request['registry_demo'])
+        return json.dumps({'item':'ปุ๋ยคอก','quantity':20,'unit':'กิโลกรัม'}),10
+    monkeypatch.setattr(main,'text_completion',completion)
+    r=client.post('/api/drafts',json={'context':context(),'input_kind':'fertilizer','text':'ใส่ปุ๋ยคอกยี่สิบกิโล'})
+    assert r.status_code==200
+    assert r.json()['input_kind']=='fertilizer' and not r.json()['conflicts']
+    wrong=client.post('/api/drafts/manual',json={'context':context(),'input_kind':'fertilizer','text':'ใช้น้ำหมักหอยเชอรี่ยี่สิบลิตร'}).json()
+    assert wrong['conflicts'] and not wrong['registry_candidates']
+
+
+@pytest.mark.parametrize('raw,expected,kind', [
+    ('ใช้ปุ๋ยน้ํามักหอยแครงสามสิบลิตร', 'ปุ๋ยน้ํามักหอยแครง', 'fertilizer'),
+    ('ใช้น้ำหมักหอยแครงสามสิบลิตร', 'น้ำหมักหอยแครง', 'ferment'),
+    ('ใช้น้ำหมักหอยแครง 30 ลิตร', 'น้ำหมักหอยแครง', None),
+    ('ใส่ปุ๋ยสูตรใหม่ยี่สิบกิโลกรัม', 'ปุ๋ยสูตรใหม่', 'fertilizer'),
+    ('ใส่ปุ๋ยหมักสูตรสาหร่ายสามสิบกิโลกรัม', 'ปุ๋ยหมักสูตรสาหร่าย', 'fertilizer'),
+])
+def test_unknown_spoken_ingredient_never_becomes_llm_registry_guess(client, monkeypatch, raw, expected, kind):
+    async def completion(*args, **kwargs):
+        return json.dumps({'item':'ปุ๋ยหมักสูตรมูลสัตว์','quantity':30,'unit':'ลิตร',
+                           'item_candidates':['ปุ๋ยหมักสูตรมูลสัตว์']}), 10
+    monkeypatch.setattr(main, 'text_completion', completion)
+    response = client.post('/api/drafts', json={'context':context(), 'input_kind':kind, 'text':raw})
+    assert response.status_code == 200
+    result = response.json()
+    assert result['fields']['item'] == expected
+    assert result['source']['text'] == raw
+    assert result['registry_candidates'] == result['item_candidates'] == []
+    assert result['item_notice'] and result['fields']['quantity'] == 30
+    if kind == 'fertilizer' and 'หอย' in raw:
+        assert result['conflicts']
+    elif kind == 'ferment':
+        assert not result['conflicts']
+
+
+def test_quantity_only_correction_has_no_invented_ingredient(client, monkeypatch):
+    async def completion(*args, **kwargs):
+        return json.dumps({'item':'ปุ๋ยหมักสูตรพืช','quantity':30,'unit':'ลิตร'}), 10
+    monkeypatch.setattr(main, 'text_completion', completion)
+    result = client.post('/api/drafts', json={'context':context(), 'text':'สามสิบลิตร'}).json()
+    assert result['fields']['item'] is None
+    assert result['registry_candidates'] == [] and result['item_notice']
+
+
+@pytest.mark.parametrize('raw', ['ใช้น้ำหมักหอยเชอรี่สามสิบลิตร', 'ใช้น้ําหมักหอยเชอรี่สามสิบลิตร'])
+def test_explicit_registered_name_overrides_wrong_model_identity(client, monkeypatch, raw):
+    async def completion(*args, **kwargs):
+        return json.dumps({'item':'น้ำหมักปลา','quantity':30,'unit':'ลิตร'}), 10
+    monkeypatch.setattr(main, 'text_completion', completion)
+    result = client.post('/api/drafts', json={'context':context(), 'input_kind':'ferment', 'text':raw}).json()
+    assert result['fields']['item'] == 'น้ำหมักหอยเชอรี่'
+    assert [e['id'] for e in result['registry_candidates']] == ['liq-01']
+    assert result['item_notice'] is None

@@ -30,6 +30,10 @@ Invoke-RestMethod -Uri http://127.0.0.1:8000/api/workspace -WebSession $session
 
 transcript_id และ draft_id เป็นของ session user เท่านั้น เมื่อส่ง receipt ID ไม่เชื่อข้อความ/model ID ที่ client ส่งมาแทน ตอบ fields, source, conflicts, suggested_context, item_candidates, registry_candidates และ missing ค่าที่ไม่ทราบเป็น null
 
+`item_notice` เป็นข้อความให้ตรวจชื่อ หรือ null เมื่อจับคู่ได้ ชื่อทะเบียนต้องมีหลักฐานจากต้นฉบับ ไม่ยอมใช้ชื่อ/ตัวเลือกที่ AI เดาเพียงอย่างเดียว ชื่อที่ระบุวัตถุดิบใหม่จะไม่จับคู่ด้วย alias ที่เป็นเพียงส่วนต้น เช่น “น้ำหมักหอยแครง” ไม่ใช่ “น้ำหมักหอยเชอรี่” ชื่อที่ไม่ตรงทะเบียนคงตามคำพูดและไม่มี registry candidate; ถ้าระบุชื่อไม่ได้ให้ item null และแจ้งให้ระบุใหม่
+
+กิจกรรม `input` ส่ง `input_kind` เพิ่มได้เป็น `fertilizer` (ใส่ปุ๋ย) หรือ `ferment` (ใช้น้ำหมัก) ทั้ง `/api/drafts` และ `/api/drafts/manual` เพื่อจับคู่เฉพาะทะเบียนชนิดนั้น หากคำพูดระบุอีกชนิดจะมี conflict ให้ตรวจ
+
 ## ทะเบียนและรายการโปรด
 
 - `GET /api/registry?q=&plot_id=&activity=input&include_unapproved=false&day=YYYY-MM-DD` activity รองรับ plant/input/deliver/all; ตอบ usable และ reasons ตามสถานะ วัน และขอบเขต
@@ -42,6 +46,7 @@ transcript_id และ draft_id เป็นของ session user เท่า
 ```json
 {
   "context": {"plot_id":"plot-01","cycle_id":"cycle-01","activity":"input","activity_date":"2026-10-22"},
+  "input_kind":"ferment",
   "fields": {"item":"น้ำหมักหอยเชอรี่","quantity":20,"unit":"ลิตร"},
   "registry_id":"liq-01",
   "registry_version":1,
@@ -53,6 +58,8 @@ transcript_id และ draft_id เป็นของ session user เท่า
 ```
 
 `POST /api/activities` สร้าง draft โดย farmer/extension ยังไม่ส่งหรืออนุมัติ หากเป็นเสียงส่ง draft_id และ draft_ids ของคำพูดแก้ไขด้วย เมื่อมี registry_id ใช้ชื่อจากทะเบียน ไม่เชื่อชื่อ client ที่ต่างกัน
+
+`input_kind` ไม่บังคับเพื่อรองรับข้อมูลเดิม ใช้กับกิจกรรม `input` เท่านั้น และต้องตรงกับหมวดของ registry_id ค่านี้เก็บในกิจกรรมและส่งใน `fields.input_kind` เมื่อแก้ไขได้ ส่วน `GET /api/registry` และ `/api/favorites` รับ query `input_kind` เพื่อกรองรายการ
 
 `GET /api/activities` กรอง member_id/plot_id/cycle_id/status/assigned_to ภายในสิทธิ์เท่านั้น
 
