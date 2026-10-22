@@ -7,6 +7,7 @@ import {
   Leaf,
   Star,
   Mic,
+  Droplets,
   Plus,
   Send,
   Volume2,
@@ -33,6 +34,7 @@ import {
 } from "./client";
 import { loadLocal, saveLocal, removeLocal } from "./offline";
 import VoiceInput from "./VoiceInput";
+import VoiceFirstEntry, { CapturedSpeech } from "./VoiceFirstEntry";
 import {
   cyclesOnDay,
   initialGrowingContext,
@@ -65,6 +67,8 @@ type LocalDraft = {
   editing?: Entity;
   quickStart?: boolean;
   inputKind?: "fertilizer" | "ferment" | null;
+  voiceFirst?: boolean;
+  capture?: CapturedSpeech | null;
 };
 const empty = (today: string): LocalDraft => ({
   id: crypto.randomUUID(),
@@ -437,7 +441,9 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     [sending, setSending] = useState(false),
     [message, setMessage] = useState(""),
     [entries, setEntries] = useState<Entity[]>([]),
+    [entriesScope, setEntriesScope] = useState(""),
     [activities, setActivities] = useState<Entity[]>([]),
+    [activitiesLoaded, setActivitiesLoaded] = useState(false),
     [otherTasks, setOtherTasks] = useState<Entity[]>([]),
     [workDetail, setWorkDetail] = useState<Entity | null>(null),
     [allFavorites, setAllFavorites] = useState<Entity[]>([]),
@@ -452,17 +458,25 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     [history, setHistory] = useState<any[]>([]),
     [readMessage, setReadMessage] = useState(""),
     [workList, setWorkList] = useState<"plant" | "harvest" | null>(null),
-    [choosingWork, setChoosingWork] = useState(
-      workspace.user.role === "extension",
-    ),
+    [choosingWork, setChoosingWork] = useState(true),
     [manualEntry, setManualEntry] = useState(false),
     [reviewEdit, setReviewEdit] = useState<string | null>(null),
+    [reviewAudioUrl, setReviewAudioUrl] = useState(""),
     [replaceFor, setReplaceFor] = useState<Entity | null>(null);
   const dirty = useRef<Record<string, number>>({}),
     syncing = useRef(false),
     choicesRequest = useRef(0),
     draftRef = useRef(draft);
   const recordHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!draft.blob) {
+      setReviewAudioUrl("");
+      return;
+    }
+    const url = URL.createObjectURL(draft.blob);
+    setReviewAudioUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [draft.blob]);
   draftRef.current = draft;
   useEffect(() => {
     if (view === "record" && loaded && !saved) {
@@ -572,7 +586,26 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       .then(([d, o]) => {
         if (active) {
           if (d) {
-            setDraft({ ...d, step: d.step === 1 ? 2 : d.step });
+            const hasContent = !!(
+              d.editing ||
+              d.proposal ||
+              d.blob ||
+              d.voiceText?.raw ||
+              d.voiceText?.typed ||
+              d.fields.item ||
+              d.fields.quantity ||
+              d.fields.destination
+            );
+            setDraft({
+              ...d,
+              step:
+                !d.voiceFirst && !d.editing && hasContent
+                  ? 4
+                  : d.step === 1
+                    ? 2
+                    : d.step,
+            });
+            setChoosingWork(!hasContent && !d.voiceFirst);
             dirty.current = d.touched || {};
           }
           setOutbox(o || []);
@@ -626,6 +659,12 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
   }, []);
   const loadChoices = async () => {
     const request = ++choicesRequest.current;
+    const scope = JSON.stringify([
+      draft.context.plot_id,
+      view === "favorites" ? "all" : draft.context.activity,
+      draft.inputKind,
+      draft.context.activity_date,
+    ]);
     const filterKind = (items: Entity[]) =>
       view !== "favorites" &&
       draft.context.activity === "input" &&
@@ -668,6 +707,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
           ? e.filter((x) => x.category !== "receiving_point")
           : filterKind(e),
       );
+      setEntriesScope(scope);
       setFavorites(filterKind(f));
       setRecent(
         filterKind(r).filter((e) =>
@@ -677,6 +717,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
         ),
       );
       await saveLocal("choices:" + user.id, {
+        scope,
         entries: e,
         favorites: f,
         recent: r,
@@ -685,6 +726,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       const cached = await loadLocal<any>("choices:" + user.id);
       if (cached && request === choicesRequest.current) {
         setEntries(filterKind(cached.entries));
+        setEntriesScope(cached.scope || "");
         setFavorites(filterKind(cached.favorites));
         setRecent(filterKind(cached.recent));
       }
@@ -708,11 +750,20 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       view === "history" ||
       view === "corrections" ||
       view === "home" ||
+      (view === "record" && draft.voiceFirst) ||
       (view === "record" && choosingWork)
     )
       api<Entity[]>("/activities")
-        .then(setActivities)
-        .catch(() => {});
+        .then((rows) => {
+          setActivities(rows);
+          setActivitiesLoaded(true);
+        })
+        .catch(() => {
+          setActivitiesLoaded(false);
+          setMessage(
+            "ยังโหลดรายการเดิมไม่ได้ กรุณาลองเปิดหน้านี้อีกครั้ง คำพูดยังอยู่",
+          );
+        });
     if (view === "corrections" || view === "home")
       api("/tasks")
         .then((result) =>
@@ -721,7 +772,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
           ),
         )
         .catch(() => {});
-  }, [view, choosingWork]);
+  }, [view, choosingWork, draft.voiceFirst]);
   const flush = async (items?: any[]) => {
     if (syncing.current || !navigator.onLine) return;
     syncing.current = true;
@@ -873,7 +924,15 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
           : [result],
         registry:
           fields.item !== d.fields.item
-            ? uniqueRegistryMatch(entries, fields.item)
+            ? entriesScope ===
+              JSON.stringify([
+                context.plot_id,
+                context.activity,
+                d.inputKind,
+                context.activity_date,
+              ])
+              ? uniqueRegistryMatch(entries, fields.item)
+              : null
             : d.registry,
         confirmed: false,
       };
@@ -912,6 +971,34 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     setMessage("ใช้รายละเอียดจากคำพูดแล้ว ตรวจชื่อ ปริมาณ และหน่วยก่อนกดไปต่อ");
   };
   const valid = recordComplete(draft, workspace.cycles, workspace.today);
+  useEffect(() => {
+    if (
+      !draft.voiceFirst ||
+      view !== "record" ||
+      !["plant", "input"].includes(draft.context.activity) ||
+      entriesScope !==
+        JSON.stringify([
+          draft.context.plot_id,
+          draft.context.activity,
+          draft.inputKind,
+          draft.context.activity_date,
+        ]) ||
+      draft.registry ||
+      !draft.fields.item ||
+      !draft.context.plot_id
+    )
+      return;
+    const entry = uniqueRegistryMatch(entries, draft.fields.item);
+    if (entry) setDraft((d) => ({ ...d, registry: entry }));
+  }, [
+    entries,
+    entriesScope,
+    view,
+    draft.voiceFirst,
+    draft.registry,
+    draft.fields.item,
+    draft.context.plot_id,
+  ]);
   const validGrowingContext =
     cyclesOnDay(
       workspace.cycles,
@@ -925,6 +1012,14 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       draft.context.activity === "deliver" &&
       !draft.fields.destination &&
       !dirty.current.destination &&
+      entriesScope ===
+        JSON.stringify([
+          draft.context.plot_id,
+          draft.context.activity,
+          draft.inputKind,
+          draft.context.activity_date,
+        ]) &&
+      entries[0]?.usable &&
       entries.length === 1
     ) {
       setDraft((d) => ({
@@ -932,7 +1027,13 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
         fields: { ...d.fields, destination: entries[0].name },
       }));
     }
-  }, [view, draft.context.activity, draft.fields.destination, entries]);
+  }, [
+    view,
+    draft.context.activity,
+    draft.fields.destination,
+    entries,
+    entriesScope,
+  ]);
   const needsConfirm =
     !!draft.proposal &&
     (draft.proposal.conflicts.length > 0 ||
@@ -1115,11 +1216,14 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       ? Object.values(draft.touched).some((n) => n > 0)
       : draft.fields.item ||
         Object.values(draft.touched).some((n) => n > 0) ||
-        draft.inputKind ||
-        draft.context.activity === "plant" ||
-        draft.step >= 3)
+        draft.proposal ||
+        draft.capture)
   );
-  const startWork = (activity: string, source?: Entity) => {
+  const startWork = (
+    activity: string,
+    source?: Entity,
+    inputKind?: LocalDraft["inputKind"],
+  ) => {
     if (!saved && hasDraft) {
       setMessage("มีบันทึกที่ยังไม่ส่ง เก็บไว้ให้แล้ว กรุณาทำบันทึกนี้ต่อก่อน");
       setWorkList(null);
@@ -1128,6 +1232,9 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       return;
     }
     const next = empty(workspace.today);
+    next.voiceFirst = true;
+    next.step = 0;
+    next.inputKind = inputKind || null;
     next.context.activity = activity;
     Object.assign(
       next.context,
@@ -1143,7 +1250,6 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       )
         ? source.fields.unit
         : "กิโลกรัม";
-      next.step = 3;
       next.quickStart = true;
     }
     dirty.current = {};
@@ -1273,7 +1379,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                   ? "ช่วยบันทึกให้สมาชิก"
                   : `สวัสดี ${user.name.split(" ")[0]}`}
               </h1>
-              <p>เลือกสิ่งที่อยากทำ แล้วค่อย ๆ บันทึกไปด้วยกัน</p>
+              <p>วันนี้ทำอะไร กดรูปงานแล้วพูดได้เลย</p>
             </div>
             <Leaf size={58} strokeWidth={1} />
           </div>
@@ -1369,30 +1475,45 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                 </button>
               )}
               <div className="simple-home-actions">
-                <button onClick={() => startWork("input")}>
-                  <Plus size={30} />
-                  <span>
-                    <strong>ปลูก / ดูแลแปลง</strong>
-                    <small>บันทึกปลูก ใส่ปุ๋ย หรือใช้น้ำหมัก</small>
-                  </span>
-                  <ChevronRight size={26} />
-                </button>
-                <button onClick={() => setWorkList("plant")}>
-                  <Leaf size={30} />
-                  <span>
-                    <strong>เก็บเกี่ยว</strong>
-                    <small>เลือกจากแปลงที่ปลูกไว้</small>
-                  </span>
-                  <ChevronRight size={26} />
-                </button>
-                <button onClick={() => setWorkList("harvest")}>
-                  <Send size={30} />
-                  <span>
-                    <strong>ส่งผลผลิต</strong>
-                    <small>เลือกจากผลผลิตที่เก็บแล้ว</small>
-                  </span>
-                  <ChevronRight size={26} />
-                </button>
+                {[
+                  { id: "plant", label: "ปลูก", kind: null, icon: Leaf },
+                  {
+                    id: "input",
+                    label: "ใส่ปุ๋ย",
+                    kind: "fertilizer",
+                    icon: Plus,
+                  },
+                  {
+                    id: "input",
+                    label: "ใช้น้ำหมัก",
+                    kind: "ferment",
+                    icon: Droplets,
+                  },
+                  {
+                    id: "harvest",
+                    label: "เก็บเกี่ยว",
+                    kind: null,
+                    icon: Leaf,
+                  },
+                  { id: "deliver", label: "ส่งผลผลิต", kind: null, icon: Send },
+                ].map((work) => (
+                  <button
+                    key={work.label}
+                    onClick={() =>
+                      startWork(
+                        work.id,
+                        undefined,
+                        work.kind as LocalDraft["inputKind"],
+                      )
+                    }
+                  >
+                    <work.icon size={32} aria-hidden="true" />
+                    <span>
+                      <strong>{work.label}</strong>
+                    </span>
+                    <Mic size={24} aria-hidden="true" />
+                  </button>
+                ))}
               </div>
               {user.role === "farmer" &&
                 tasks.length + otherTasks.length > 0 && (
@@ -1683,38 +1804,143 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
             <div className="intro">
               <div>
                 <span className="eyebrow">
-                  {draft.step <= 2
-                    ? "เลือกงาน"
-                    : draft.step === 3
-                      ? "บอกสิ่งที่ทำ"
-                      : "ตรวจแล้วส่ง"}
+                  {draft.voiceFirst && draft.step === 0
+                    ? "พูดบันทึกงาน"
+                    : draft.step <= 2
+                      ? "เลือกงาน"
+                      : draft.step === 3
+                        ? "บอกสิ่งที่ทำ"
+                        : "ตรวจแล้วส่ง"}
                 </span>
                 <h1
                   ref={recordHeading}
                   tabIndex={-1}
                   className="record-heading"
                 >
-                  {draft.quickStart && draft.step === 3
-                    ? draft.context.activity === "harvest"
-                      ? "เก็บเกี่ยวได้เท่าไร"
-                      : "ส่งผลผลิตเท่าไร"
-                    : draft.step <= 2
-                      ? "วันนี้ทำอะไร"
-                      : draft.step === 3
-                        ? "บอกสิ่งที่ทำ"
-                        : "ตรวจแล้วส่ง"}
+                  {draft.voiceFirst && draft.step === 0
+                    ? activityLabel(draft.context.activity, draft.inputKind)
+                    : draft.quickStart && draft.step === 3
+                      ? draft.context.activity === "harvest"
+                        ? "เก็บเกี่ยวได้เท่าไร"
+                        : "ส่งผลผลิตเท่าไร"
+                      : draft.step <= 2
+                        ? "วันนี้ทำอะไร"
+                        : draft.step === 3
+                          ? "บอกสิ่งที่ทำ"
+                          : "ตรวจแล้วส่ง"}
                 </h1>
                 <p>
-                  {draft.step === 3
-                    ? "กดพูด หรือเปิดกรอกเอง ข้อมูลครบแล้วจะแสดงให้ตรวจก่อนส่ง"
-                    : draft.step === 4
-                      ? "แตะข้อมูลที่ต้องการแก้ แล้วกดส่งครั้งเดียว"
-                      : "เลือกงานแล้วเริ่มบันทึกได้เลย"}
+                  {draft.voiceFirst && draft.step === 0
+                    ? draft.capture
+                      ? "พูดแล้ว ค่อยเติมเฉพาะข้อมูลที่ขาด"
+                      : "ไม่ต้องกรอกอะไรตอนนี้ พูดเสร็จค่อยตรวจแก้"
+                    : draft.step === 3
+                      ? "กดพูด หรือเปิดกรอกเอง ข้อมูลครบแล้วจะแสดงให้ตรวจก่อนส่ง"
+                      : draft.step === 4
+                        ? "แตะข้อมูลที่ต้องการแก้ แล้วกดส่งครั้งเดียว"
+                        : "เลือกงานแล้วเริ่มบันทึกได้เลย"}
                 </p>
               </div>
             </div>
             <section className="panel farmer-form">
-              {draft.step <= 2 && (
+              {draft.voiceFirst && draft.step === 0 && (
+                <VoiceFirstEntry
+                  workspace={workspace}
+                  context={draft.context}
+                  inputKind={draft.inputKind}
+                  capture={draft.capture}
+                  blob={draft.blob}
+                  textState={draft.voiceText}
+                  activities={activities}
+                  activitiesLoaded={activitiesLoaded}
+                  sourceChosen={!!draft.quickStart}
+                  onBlob={(b) => set({ blob: b })}
+                  onText={(patch) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voiceText: {
+                        raw: d.voiceText?.raw || "",
+                        typed: d.voiceText?.typed || "",
+                        ...patch,
+                      },
+                    }))
+                  }
+                  onCapture={(capture) => {
+                    if (!capture) {
+                      dirty.current = {};
+                      setDraft((d) => ({
+                        ...d,
+                        capture: null,
+                        blob: null,
+                        proposal: null,
+                        proposals: [],
+                        quickStart: false,
+                        fields: {
+                          item: null,
+                          quantity: null,
+                          unit: null,
+                          sacks: null,
+                          destination: null,
+                        },
+                        touched: {},
+                      }));
+                    } else set({ capture });
+                  }}
+                  onContext={(plot_id, cycle_id) =>
+                    setDraft((d) => ({
+                      ...d,
+                      context: { ...d.context, plot_id, cycle_id },
+                    }))
+                  }
+                  onDate={(day) =>
+                    setDraft((d) => {
+                      const choices = cyclesOnDay(
+                        workspace.cycles,
+                        d.context.plot_id,
+                        day,
+                      );
+                      return {
+                        ...d,
+                        context: {
+                          ...d.context,
+                          activity_date: day,
+                          cycle_id: choices.length === 1 ? choices[0].id : null,
+                        },
+                      };
+                    })
+                  }
+                  onSource={(source) =>
+                    setDraft((d) => ({
+                      ...d,
+                      quickStart: true,
+                      registry: null,
+                      context: {
+                        ...d.context,
+                        plot_id: source.plot.id,
+                        cycle_id: source.cycle.id,
+                      },
+                      fields: {
+                        ...d.fields,
+                        item:
+                          d.context.activity === "deliver"
+                            ? source.fields.item
+                            : source.cycle.crop,
+                        unit: ["กิโลกรัม", "กรัม", "ตัน"].includes(
+                          source.fields.unit,
+                        )
+                          ? source.fields.unit
+                          : "กิโลกรัม",
+                      },
+                    }))
+                  }
+                  onReady={(result) => {
+                    proposal(result, {}, null);
+                    set({ step: 4 });
+                  }}
+                  onManual={() => set({ step: 4 })}
+                />
+              )}
+              {draft.step <= 2 && !draft.voiceFirst && (
                 <>
                   {workspace.plots.length === 1 &&
                   validGrowingContext &&
@@ -2199,6 +2425,33 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                       {draft.proposal.item_notice}
                     </p>
                   )}
+                  {draft.voiceFirst &&
+                    !draft.fields.item &&
+                    (draft.proposal?.registry_candidates?.length || 0) > 1 && (
+                      <section
+                        className="review-item-choices"
+                        aria-label="เลือกชื่อที่พูด"
+                      >
+                        <h2>หมายถึงรายการไหน</h2>
+                        {draft.proposal.registry_candidates.map(
+                          (entry: Entity) => (
+                            <button
+                              key={entry.id}
+                              className="secondary"
+                              onClick={() => {
+                                const usable = entries.find(
+                                  (e) => e.id === entry.id && e.usable,
+                                );
+                                if (usable) select(usable);
+                                else field("item", entry.name);
+                              }}
+                            >
+                              {entry.name}
+                            </button>
+                          ),
+                        )}
+                      </section>
+                    )}
                   {spokenChanges && (
                     <details className="record-options">
                       <summary>คำพูดต่างจากค่าที่คุณกรอกไว้</summary>
@@ -2215,12 +2468,15 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                     <button
                       className="review-value"
                       onClick={() => {
-                        set({ step: 2 });
-                        setReviewEdit(null);
+                        if (draft.voiceFirst) setReviewEdit("plot");
+                        else {
+                          set({ step: 2 });
+                          setReviewEdit(null);
+                        }
                       }}
                       disabled={!!draft.quickStart}
                     >
-                      แปลง<strong>{plot?.name}</strong>
+                      แปลง<strong>{plot?.name || "แตะเพื่อเลือกแปลง"}</strong>
                       <small>
                         {
                           workspace.cycles.find(
@@ -2247,7 +2503,8 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                       className="review-value"
                       onClick={() => setReviewEdit("item")}
                     >
-                      รายการ<strong>{draft.fields.item}</strong>
+                      รายการ
+                      <strong>{draft.fields.item || "แตะเพื่อเติมชื่อ"}</strong>
                       <small>แตะเพื่อแก้</small>
                     </button>
                     <button
@@ -2256,7 +2513,8 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                     >
                       ปริมาณ
                       <strong>
-                        {draft.fields.quantity} {draft.fields.unit}
+                        {draft.fields.quantity ?? "แตะเพื่อเติมจำนวน"}{" "}
+                        {draft.fields.unit || "และหน่วย"}
                       </strong>
                       <small>แตะเพื่อแก้</small>
                     </button>
@@ -2266,7 +2524,10 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                           className="review-value"
                           onClick={() => setReviewEdit("destination")}
                         >
-                          จุดรับ<strong>{draft.fields.destination}</strong>
+                          จุดรับ
+                          <strong>
+                            {draft.fields.destination || "แตะเพื่อเติมจุดรับ"}
+                          </strong>
                           <small>แตะเพื่อแก้</small>
                         </button>
                         <button
@@ -2285,7 +2546,63 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                       className="inline-review-edit"
                       aria-label="แก้ข้อมูลก่อนส่ง"
                     >
-                      {reviewEdit === "date" ? (
+                      {reviewEdit === "plot" ? (
+                        <>
+                          <label>
+                            แปลงที่ทำงาน
+                            <select
+                              aria-label="แปลงที่ทำงาน"
+                              value={draft.context.plot_id}
+                              onChange={(e) => {
+                                const choices = cyclesOnDay(
+                                  workspace.cycles,
+                                  e.target.value,
+                                  draft.context.activity_date,
+                                );
+                                setDraft((d) => ({
+                                  ...d,
+                                  registry: null,
+                                  context: {
+                                    ...d.context,
+                                    plot_id: e.target.value,
+                                    cycle_id:
+                                      choices.length === 1
+                                        ? choices[0].id
+                                        : null,
+                                  },
+                                  confirmed: false,
+                                }));
+                              }}
+                            >
+                              <option value="">เลือกแปลง</option>
+                              {workspace.plots.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>
+                            ชุดที่ปลูก
+                            <select
+                              aria-label="ชุดที่ปลูก"
+                              value={draft.context.cycle_id || ""}
+                              onChange={(e) => ctx("cycle_id", e.target.value)}
+                            >
+                              <option value="">เลือกชุดปลูก</option>
+                              {workspace.cycles
+                                .filter(
+                                  (c) => c.plot_id === draft.context.plot_id,
+                                )
+                                .map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name} · {c.crop}
+                                  </option>
+                                ))}
+                            </select>
+                          </label>
+                        </>
+                      ) : reviewEdit === "date" ? (
                         <label>
                           วันที่ทำงาน
                           <input
@@ -2325,6 +2642,9 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                               value={draft.fields.unit || ""}
                               onChange={(e) => field("unit", e.target.value)}
                             >
+                              <option value="" disabled>
+                                เลือกหน่วย
+                              </option>
                               {(["plant", "harvest", "deliver"].includes(
                                 draft.context.activity,
                               )
@@ -2399,15 +2719,47 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                       <p>{draft.proposal.source.text}</p>
                     </details>
                   )}
+                  {draft.voiceFirst && reviewAudioUrl && (
+                    <details className="record-options">
+                      <summary>เสียงที่บันทึกไว้</summary>
+                      <audio src={reviewAudioUrl} controls />
+                    </details>
+                  )}
                   {(draft.evidence.length > 0 || draft.note) && (
                     <p className="field-help">
                       แนบหลักฐาน {draft.evidence.length} ไฟล์{" "}
                       {draft.note ? "· มีหมายเหตุแนบไปด้วย" : ""}
                     </p>
                   )}
+                  {draft.voiceFirst && (
+                    <details className="record-options">
+                      <summary>แนบรูป / หมายเหตุเพิ่มเติม (ถ้ามี)</summary>
+                      <label className="button secondary upload">
+                        <Upload size={20} /> แนบรูปหลักฐาน
+                        <input
+                          type="file"
+                          accept="image/*,.pdf"
+                          onChange={(e) => {
+                            if (e.target.files?.[0])
+                              void uploadEvidence(e.target.files[0]);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      <label>
+                        หมายเหตุ
+                        <textarea
+                          value={draft.note}
+                          onChange={(e) => set({ note: e.target.value })}
+                        />
+                      </label>
+                    </details>
+                  )}
                   {!valid && (
                     <p className="notice" role="alert">
-                      ข้อมูลยังไม่ครบ หรือวันที่/หน่วยไม่ตรงกับชุดปลูก
+                      {missingDetails.length
+                        ? `ยังขาด${missingDetails.join(" และ ")} แตะช่องด้านบนเพื่อเติมได้เลย`
+                        : "กรุณาตรวจวันที่ หน่วย และจำนวนให้ตรงกับชุดปลูก"}
                       กรุณาแก้ช่องที่เปลี่ยนก่อนส่ง
                     </p>
                   )}
@@ -2504,6 +2856,31 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                 <button
                   className="secondary"
                   onClick={() => {
+                    if (draft.voiceFirst) {
+                      if (draft.step === 4) {
+                        dirty.current = {};
+                        set({
+                          step: 0,
+                          capture: null,
+                          blob: null,
+                          proposal: null,
+                          proposals: [],
+                          touched: {},
+                          fields: {
+                            item: null,
+                            quantity: null,
+                            unit: null,
+                            sacks: null,
+                            destination: null,
+                          },
+                          quickStart: false,
+                        });
+                      } else {
+                        setChoosingWork(true);
+                        navigate(user.role === "farmer" ? "home" : "record");
+                      }
+                      return;
+                    }
                     if (draft.quickStart && draft.step === 3) {
                       setWorkList(
                         draft.context.activity === "harvest"
@@ -2522,7 +2899,9 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                   }}
                 >
                   <ArrowLeft size={18} />
-                  ย้อนกลับ
+                  {draft.voiceFirst && draft.step === 4
+                    ? "พูดใหม่"
+                    : "ย้อนกลับ"}
                 </button>
                 {draft.step <= 2 ? null : draft.step < 4 ? (
                   <button

@@ -1826,6 +1826,126 @@ td .status-pill {
 .farmer-form .care-activities {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.voice-first-entry {
+  max-width: 760px;
+  margin: 0 auto;
+}
+.voice-first-mic {
+  text-align: center;
+  padding: 28px 20px;
+}
+.voice-first-mic .voice-title {
+  justify-content: center;
+  font-size: 28px;
+}
+.voice-first-mic .voice-controls button {
+  min-height: 112px;
+  font-size: 28px;
+  width: 100%;
+}
+.voice-first-mic .voice-controls svg {
+  width: 34px;
+  height: 34px;
+}
+.voice-first-mic .voice-privacy {
+  font-size: 16px;
+  margin: 16px 0;
+}
+.voice-first-mic .speech-example {
+  background: transparent;
+  font-size: 20px;
+  padding: 12px 0;
+}
+.voice-other-methods {
+  text-align: left;
+  margin-top: 24px;
+}
+.voice-other-methods > summary {
+  min-height: 48px;
+  padding: 12px 0;
+  cursor: pointer;
+}
+.voice-methods > summary {
+  display: none;
+}
+.voice-first-entry .manual-fallback {
+  display: block;
+  margin: 14px auto 0;
+  min-height: 48px;
+}
+.voice-followup h2 {
+  font-size: 28px;
+  margin: 24px 0 12px;
+}
+.heard-speech {
+  background: #f1f6ed;
+  padding: 20px;
+  border-radius: 12px;
+  font-size: 22px;
+}
+.heard-speech p {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.voice-processing {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 0;
+  font-size: 24px;
+}
+.voice-followup .farm-plot {
+  min-height: 90px;
+  font-size: 22px;
+}
+.voice-followup .farm-plot small {
+  display: block;
+  font-size: 18px;
+}
+.voice-followup > .text-button {
+  margin-top: 24px;
+}
+.simple-home-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.simple-home-actions > button {
+  margin: 0;
+  min-height: 108px;
+  padding: 20px;
+}
+.simple-home-actions > button:first-child {
+  background: white;
+  color: #245744;
+}
+.simple-home-actions > button:hover {
+  background: #eff5e9;
+}
+.simple-home-actions > button:last-child {
+  grid-column: 1 / -1;
+}
+@media (max-width: 600px) {
+  .simple-home-actions {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .simple-home-actions > button {
+    min-height: 78px;
+    padding: 14px 18px;
+  }
+  .voice-first-mic {
+    padding: 22px 12px;
+  }
+  .voice-first-mic .voice-title {
+    font-size: 24px;
+  }
+  .voice-first-mic .voice-controls button {
+    min-height: 100px;
+    font-size: 25px;
+  }
+}
 @media (max-width: 640px) {
   .farmer-form .care-activities {
     grid-template-columns: 1fr;

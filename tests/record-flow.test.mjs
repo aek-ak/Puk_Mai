@@ -15,6 +15,7 @@ const {
   cyclesOnDay,
   recordComplete,
   uniqueRegistryMatch,
+  sourceRecords,
 } = await import(
   "data:text/javascript;base64," + Buffer.from(compiled).toString("base64")
 );
@@ -172,4 +173,38 @@ test("link only one exact usable registry item, retaining unknown or ambiguous n
     uniqueRegistryMatch([{ ...entry, usable: false }], entry.name),
     null,
   );
+});
+
+test("harvest uses one planting per cycle and delivery retains distinct harvest records without superseded or unsent data", () => {
+  const record = (
+    id,
+    activity,
+    cycleId,
+    status = "submitted",
+    supersedes_id = null,
+  ) => ({
+    id,
+    context: { activity, activity_date: day },
+    cycle: { id: cycleId },
+    status,
+    supersedes_id,
+  });
+  const records = [
+    record("seed-old", "plant", "a"),
+    record("seed-new", "plant", "a", "submitted", "seed-old"),
+    record("seed-other", "plant", "a"),
+    record("seed-draft", "plant", "b", "draft"),
+    record("seed-returned", "plant", "c", "returned"),
+    record("harvest-a", "harvest", "a"),
+    record("harvest-b", "harvest", "a"),
+  ];
+  assert.deepEqual(
+    sourceRecords(records, "harvest").map((a) => a.id),
+    ["seed-new"],
+  );
+  assert.deepEqual(
+    sourceRecords(records, "deliver").map((a) => a.id),
+    ["harvest-a", "harvest-b"],
+  );
+  assert.deepEqual(sourceRecords([], "deliver"), []);
 });

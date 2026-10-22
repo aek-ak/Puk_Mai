@@ -27,6 +27,13 @@ type Props = {
   onDone?: () => void;
   textState?: { raw: string; typed: string };
   onTextState?: (patch: Partial<{ raw: string; typed: string }>) => void;
+  captureOnly?: boolean;
+  onCaptured?: (capture: {
+    text: string;
+    transcript_id: string | null;
+  }) => void;
+  simple?: boolean;
+  onManual?: () => void;
 };
 export default function VoiceInput({
   inputKind,
@@ -40,6 +47,10 @@ export default function VoiceInput({
   onDone,
   textState,
   onTextState,
+  captureOnly = false,
+  onCaptured,
+  simple = false,
+  onManual,
 }: Props) {
   const [recording, setRecording] = useState(false),
     [seconds, setSeconds] = useState(0),
@@ -127,6 +138,12 @@ export default function VoiceInput({
         setRaw(text);
         onTextState?.({ raw: text });
       }
+      if (captureOnly) {
+        if (!text.trim()) throw new Error("ยังไม่ได้ยินคำพูด กรุณาพูดใหม่");
+        setBusy("");
+        onCaptured?.({ text, transcript_id: transcriptId });
+        return;
+      }
       setBusy("กำลังเสนอข้อมูล");
       const draft = await api(
         "/drafts",
@@ -207,13 +224,21 @@ export default function VoiceInput({
     }
   };
   return (
-    <section ref={section} className="voice-box" aria-label="พูดหรือพิมพ์เสริม">
+    <section
+      ref={section}
+      className={"voice-box" + (simple ? " voice-first-mic" : "")}
+      aria-label="พูดหรือพิมพ์เสริม"
+    >
       <div className="voice-title">
         <Mic size={20} />
         <strong>
           {target
             ? `พูดแก้เฉพาะ${{ item: "รายการ", quantity: "ปริมาณ", unit: "หน่วย", activity_date: "วันที่", destination: "จุดรับ", sacks: "กระสอบ" }[target] || target}`
-            : "พูดบันทึกงาน"}
+            : simple
+              ? recording
+                ? "กำลังฟังอยู่ พูดได้เลย"
+                : "พูดสิ่งที่ทำได้เลย"
+              : "พูดบันทึกงาน"}
         </strong>
         {target && (
           <button
@@ -231,20 +256,27 @@ export default function VoiceInput({
       <p>
         {target
           ? "พูดเฉพาะช่องที่ต้องการแก้ แล้วตรวจค่าก่อนใช้"
-          : "กดปุ่มไมค์ → พูด → กดหยุด แล้วตรวจข้อมูล"}
+          : simple
+            ? "บอกว่าทำอะไร ใช้อะไร เท่าไร พูดเสร็จกดหยุด"
+            : "กดปุ่มไมค์ → พูด → กดหยุด แล้วตรวจข้อมูล"}
       </p>
-      {!target && <p className="speech-example">ลองพูดว่า “{example}”</p>}
+      {!target && <p className="speech-example">เช่น “{example}”</p>}
       <div className="voice-controls">
         <button
           className={recording ? "record-stop" : "primary"}
+          disabled={!!busy}
           onClick={recording ? () => recorder.current?.stop() : start}
         >
           {recording ? <Square size={21} /> : <Mic size={21} />}
           {recording
-            ? `หยุดอัด · ${seconds} วินาที`
+            ? simple
+              ? `พูดเสร็จแล้ว · หยุด (${seconds})`
+              : `หยุดอัด · ${seconds} วินาที`
             : blob
               ? "อัดเสียงใหม่"
-              : "เริ่มอัดเสียง"}
+              : simple
+                ? "กดเพื่อพูด"
+                : "เริ่มอัดเสียง"}
         </button>
       </div>
       {busy && (
@@ -257,83 +289,114 @@ export default function VoiceInput({
           </button>
         </div>
       )}
-      <details>
-        <summary>
-          <Keyboard size={18} />
-          พิมพ์ประโยคแทนเสียง
-        </summary>
-        <textarea
-          aria-label="ข้อความที่ต้องการให้ช่วยจัดข้อมูล"
-          value={typed}
-          onChange={(e) => {
-            setTyped(e.target.value);
-            onTextState?.({ typed: e.target.value });
-          }}
-          placeholder={"เช่น " + example}
-          maxLength={4000}
-        />
-        <button
-          className="secondary"
-          disabled={!typed.trim() || !!busy || recording}
-          onClick={() => void process(null, typed)}
-        >
-          <Keyboard size={17} />
-          เสนอข้อมูลจากข้อความ
-        </button>
-      </details>
-      <details className="voice-extras">
-        <summary>ไฟล์เสียง / ฟังเสียงเดิม</summary>
-        <details className="voice-alternatives">
-          <summary>
-            <Upload size={20} /> ใช้ไฟล์เสียงที่มีอยู่
-          </summary>
-          <label className="button secondary upload">
-            <Upload size={19} />
-            อัปโหลดเสียง
-            <input
-              type="file"
-              accept="audio/*,.webm,.m4a"
-              disabled={recording}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) {
-                  if (f.size > 4 * 1024 * 1024) {
-                    setError("ไฟล์เสียงต้องไม่เกิน 4 MB");
-                    return;
-                  }
-                  onBlob(f);
-                  void process(f);
+      {simple && (
+        <p className="voice-privacy">
+          บันทึกเสียงเฉพาะตอนที่กำลังฟัง ไม่เกิน 30 วินาที
+        </p>
+      )}
+      <details
+        className={simple ? "voice-other-methods" : "voice-methods"}
+        open={simple ? undefined : true}
+        onToggle={
+          simple
+            ? (event) => {
+                if (event.currentTarget.open && recording) {
+                  invalidate();
+                  if (recorder.current?.state === "recording")
+                    recorder.current.stop();
+                  stream.current?.getTracks().forEach((t) => t.stop());
+                  setRecording(false);
                 }
-                e.target.value = "";
-              }}
-            />
-          </label>
+              }
+            : undefined
+        }
+      >
+        <summary>
+          {simple ? "พูดไม่ได้ / ใช้วิธีอื่น" : "วิธีบันทึกอื่น"}
+        </summary>
+        {simple && onManual && (
+          <button className="secondary" onClick={onManual}>
+            ให้ฉันกรอกเอง
+          </button>
+        )}
+        <details>
+          <summary>
+            <Keyboard size={18} />
+            พิมพ์ประโยคแทนเสียง
+          </summary>
+          <textarea
+            aria-label="ข้อความที่ต้องการให้ช่วยจัดข้อมูล"
+            value={typed}
+            onChange={(e) => {
+              setTyped(e.target.value);
+              onTextState?.({ typed: e.target.value });
+            }}
+            placeholder={"เช่น " + example}
+            maxLength={4000}
+          />
+          <button
+            className="secondary"
+            disabled={!typed.trim() || !!busy || recording}
+            onClick={() => void process(null, typed)}
+          >
+            <Keyboard size={17} />
+            เสนอข้อมูลจากข้อความ
+          </button>
         </details>
-        {url && !recording && (
-          <details className="voice-playback">
+        <details className="voice-extras">
+          <summary>ไฟล์เสียง / ฟังเสียงเดิม</summary>
+          <details className="voice-alternatives">
             <summary>
-              <Volume2 size={20} /> ฟังเสียงที่อัดไว้ / ลองส่งอีกครั้ง
+              <Upload size={20} /> ใช้ไฟล์เสียงที่มีอยู่
             </summary>
-            <audio src={url} controls />
-            <button
-              className="text-button"
-              onClick={() => void process(blob)}
-              disabled={!!busy}
-            >
-              <RotateCcw size={17} />
-              ส่งเสียงที่เก็บไว้อีกครั้ง
-            </button>
+            <label className="button secondary upload">
+              <Upload size={19} />
+              อัปโหลดเสียง
+              <input
+                type="file"
+                accept="audio/*,.webm,.m4a"
+                disabled={recording}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) {
+                    if (f.size > 4 * 1024 * 1024) {
+                      setError("ไฟล์เสียงต้องไม่เกิน 4 MB");
+                      return;
+                    }
+                    onBlob(f);
+                    void process(f);
+                  }
+                  e.target.value = "";
+                }}
+              />
+            </label>
           </details>
-        )}
-        {raw && (
-          <details>
-            <summary>
-              <Volume2 size={18} />
-              ข้อความที่ได้ยิน / ข้อความต้นฉบับ
-            </summary>
-            <p className="original-text">{raw}</p>
-          </details>
-        )}
+          {url && !recording && (
+            <details className="voice-playback">
+              <summary>
+                <Volume2 size={20} /> ฟังเสียงที่อัดไว้ / ลองส่งอีกครั้ง
+              </summary>
+              <audio src={url} controls />
+              <button
+                className="text-button"
+                onClick={() => void process(blob)}
+                disabled={!!busy}
+              >
+                <RotateCcw size={17} />
+                ส่งเสียงที่เก็บไว้อีกครั้ง
+              </button>
+            </details>
+          )}
+          {raw && (
+            <details>
+              <summary>
+                <Volume2 size={18} />
+                ข้อความที่ได้ยิน / ข้อความต้นฉบับ
+              </summary>
+              <p className="original-text">{raw}</p>
+            </details>
+          )}
+        </details>
       </details>
       {error && (
         <div className="notice" role="alert">

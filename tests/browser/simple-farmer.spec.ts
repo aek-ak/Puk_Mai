@@ -1,8 +1,8 @@
 import { test, expect } from "@playwright/test";
 
-test("three main actions carry a planted rice cycle into harvest and delivery without losing a draft", async ({
+test("harvest and delivery ask for their source after speech and retain the planted crop and cycle", async ({
   page,
-}, info) => {
+}) => {
   await page.request.post("/api/auth/demo-login", {
     data: { user_id: "farmer-1" },
   });
@@ -21,98 +21,89 @@ test("three main actions carry a planted rice cycle into harvest and delivery wi
   });
   expect(planted.ok()).toBeTruthy();
   const planting = await planted.json();
-  const submitted = await page.request.post(
-    `/api/activities/${planting.id}/action`,
-    { data: { action: "submit", version: planting.version } },
-  );
-  expect(submitted.ok()).toBeTruthy();
-  await page.goto("/");
-  await expect(page.locator(".simple-home-actions > button")).toHaveCount(3);
-  await expect(
-    page.getByRole("button", { name: "รายการโปรด", exact: true }),
-  ).not.toBeVisible();
-  await page.screenshot({
-    path: `artifacts/simple-home-${info.project.name}.png`,
-    fullPage: true,
+  expect(
+    (
+      await page.request.post(`/api/activities/${planting.id}/action`, {
+        data: { action: "submit", version: planting.version },
+      })
+    ).ok(),
+  ).toBeTruthy();
+  await page.route("**/api/drafts", async (route) => {
+    const body = route.request().postDataJSON();
+    const response = await page.request.post("/api/drafts/manual", {
+      data: body,
+    });
+    const draft = await response.json();
+    await route.fulfill({
+      json: {
+        ...draft,
+        fields: {
+          ...draft.fields,
+          quantity: body.context.activity === "harvest" ? 80 : 12,
+          unit: "กิโลกรัม",
+          ...(body.context.activity === "deliver"
+            ? { destination: "จุดรับผลผลิตบ้านเกาะ", sacks: 2 }
+            : {}),
+        },
+      },
+    });
   });
-  await page
-    .locator(".simple-home-actions")
-    .getByRole("button", { name: /^เก็บเกี่ยว/ })
-    .click();
-  await page
-    .locator(".continue-work")
-    .filter({ hasText: "แปลงหนองน้ำ" })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "เก็บเกี่ยวได้เท่าไร", exact: true }),
-  ).toBeVisible();
-  await expect(page.locator(".context-strip")).toContainText("แปลงหนองน้ำ");
-  await expect(page.locator(".context-strip")).toContainText("เก็บเกี่ยว");
-  await expect(page.getByLabel("รายการ", { exact: true })).toHaveValue(
-    "ข้าวหอมมะลิ",
-  );
-  await expect(page.getByLabel("ปริมาณ", { exact: true })).toHaveValue("");
-  await expect(page.getByLabel("รายการ", { exact: true })).not.toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "พูดแก้", exact: true }),
-  ).toHaveCount(0);
-  await page.screenshot({
-    path: `artifacts/simple-record-${info.project.name}.png`,
-    fullPage: true,
-  });
-  await page.getByText("กรอกเอง / แก้รายละเอียด", { exact: true }).click();
-  await page.getByLabel("ปริมาณ", { exact: true }).fill("80");
-  await page.getByLabel("หน่วย", { exact: true }).selectOption("กิโลกรัม");
-  await page.getByRole("button", { name: "ตรวจข้อมูล", exact: true }).click();
-  await page.getByRole("button", { name: "ยืนยันและส่ง", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "ส่งกิจกรรมเรียบร้อย" }),
-  ).toBeVisible();
+  for (const job of ["เก็บเกี่ยว", "ส่งผลผลิต"]) {
+    await page.goto("/");
+    await page
+      .locator(".simple-home-actions")
+      .getByRole("button", { name: job, exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "กดเพื่อพูด", exact: true }),
+    ).toBeVisible();
+    await expect(page.locator(".continue-work")).toHaveCount(0);
+    await page.getByText("พูดไม่ได้ / ใช้วิธีอื่น", { exact: true }).click();
+    await page.getByText("พิมพ์ประโยคแทนเสียง", { exact: true }).click();
+    await page
+      .getByLabel("ข้อความที่ต้องการให้ช่วยจัดข้อมูล")
+      .fill(
+        job === "เก็บเกี่ยว"
+          ? "เก็บข้าวหอมมะลิแปดสิบกิโลกรัม"
+          : "ส่งข้าวหอมมะลิสิบสองกิโลกรัม สองกระสอบ ไปจุดรับผลผลิตบ้านเกาะ",
+      );
+    await page
+      .getByRole("button", { name: "เสนอข้อมูลจากข้อความ", exact: true })
+      .click();
+    if (job === "เก็บเกี่ยว")
+      await page
+        .locator(".continue-work")
+        .filter({ hasText: "แปลงหนองน้ำ" })
+        .first()
+        .click();
+    await expect(
+      page.getByRole("heading", { name: "ตรวจแล้วส่ง", exact: true }),
+    ).toBeVisible();
+    await expect(page.locator(".editable-summary")).toContainText(
+      "แปลงหนองน้ำ",
+    );
+    await expect(page.locator(".editable-summary")).toContainText(
+      "ข้าวหอมมะลิ",
+    );
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBeTruthy();
+    await page
+      .getByRole("button", { name: "ยืนยันและส่ง", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "ส่งกิจกรรมเรียบร้อย" }),
+    ).toBeVisible();
+  }
   const activities = await (await page.request.get("/api/activities")).json();
-  expect(
-    activities.some(
+  for (const kind of ["harvest", "deliver"]) {
+    const record = activities.find(
       (a: any) =>
-        a.context.activity === "harvest" &&
-        a.cycle.id === planting.cycle.id &&
-        a.fields.item === "ข้าวหอมมะลิ" &&
-        a.fields.quantity === 80,
-    ),
-  ).toBeTruthy();
-  await page.getByRole("button", { name: "หน้าแรก", exact: true }).click();
-  await page
-    .locator(".simple-home-actions")
-    .getByRole("button", { name: /^ส่งผลผลิต/ })
-    .click();
-  await page
-    .locator(".continue-work")
-    .filter({ hasText: "แปลงหนองน้ำ" })
-    .first()
-    .click();
-  await expect(page.locator(".context-strip")).toContainText("ส่งผลผลิต");
-  await expect(page.getByLabel("รายการ", { exact: true })).toHaveValue(
-    "ข้าวหอมมะลิ",
-  );
-  await expect(page.getByLabel("ปริมาณ", { exact: true })).toHaveValue("");
-  await page.getByText("กรอกเอง / แก้รายละเอียด", { exact: true }).click();
-  await page.getByLabel("ปริมาณ", { exact: true }).fill("12");
-  await page.getByRole("button", { name: "หน้าแรก", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: /ทำบันทึกที่ค้างไว้ต่อ/ }),
-  ).toBeVisible();
-  await page
-    .locator(".simple-home-actions")
-    .getByRole("button", { name: /^ปลูก/ })
-    .click();
-  await expect(
-    page.getByText(
-      "มีบันทึกที่ยังไม่ส่ง เก็บไว้ให้แล้ว กรุณาทำบันทึกนี้ต่อก่อน",
-      { exact: true },
-    ),
-  ).toBeVisible();
-  await expect(page.getByLabel("ปริมาณ", { exact: true })).toHaveValue("12");
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBeTruthy();
+        a.context.activity === kind && a.cycle.id === planting.cycle.id,
+    );
+    expect(record.fields.item).toBe("ข้าวหอมมะลิ");
+    expect(record.context.plot_id).toBe("plot-02");
+  }
 });

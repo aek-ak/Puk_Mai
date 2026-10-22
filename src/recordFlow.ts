@@ -1,5 +1,30 @@
 type Row = Record<string, any>;
 
+export function sourceRecords<T extends Row>(
+  activities: T[],
+  activity: string,
+) {
+  const kind = activity === "harvest" ? "plant" : "harvest";
+  const superseded = new Set(
+    activities.map((a) => a.supersedes_id).filter(Boolean),
+  );
+  const choices = activities
+    .filter(
+      (a) =>
+        a.context.activity === kind &&
+        !["draft", "returned"].includes(a.status) &&
+        !superseded.has(a.id),
+    )
+    .sort((a, b) =>
+      b.context.activity_date.localeCompare(a.context.activity_date),
+    );
+  return activity === "harvest"
+    ? choices.filter(
+        (a, i, all) => all.findIndex((b) => b.cycle.id === a.cycle.id) === i,
+      )
+    : choices;
+}
+
 export function uniqueRegistryMatch<T extends Row>(
   entries: T[],
   name: string | null,

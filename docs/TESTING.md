@@ -1,6 +1,6 @@
 # ผลทดสอบและข้อจำกัด
 
-ล่าสุด 23 ต.ค. 2026: [หน้าบันทึกแบบลดขั้นตอนและผลตรวจ](SIMPLE_RECORD_FLOW.md) — backend 73 + record-flow 4 ผ่าน พร้อม UI บน PostgreSQL QA
+ล่าสุด 23 ต.ค. 2026: [หน้าบันทึกแบบลดขั้นตอนและผลตรวจ](SIMPLE_RECORD_FLOW.md) — backend เดิม 73 + record-flow ปัจจุบัน 5 ผ่าน พร้อม UI บน PostgreSQL QA
 
 > ระบบบัญชีจริง: ชุดเดิม 63 กรณีและ auth 9 กรณีผ่านบน SQLite; auth 9 กรณีผ่าน PostgreSQL QA รวม workflow/สิทธิ์/หลักฐาน ดู [ผลตรวจล่าสุด](SECURITY_REVIEW.md) เนื้อหาด้านล่างเป็นประวัติรุ่นสาธิต
 
