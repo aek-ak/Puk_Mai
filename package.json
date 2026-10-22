@@ -7,7 +7,8 @@
     "format": "prettier --write src tests/browser *.ts *.json index.html",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:record": "node --test tests/record-flow.test.mjs"
   },
   "dependencies": {
     "@fontsource/noto-sans-thai": "^5.2.0",

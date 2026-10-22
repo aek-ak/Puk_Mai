@@ -1,0 +1,57 @@
+type Row = Record<string, any>;
+
+export function uniqueRegistryMatch<T extends Row>(
+  entries: T[],
+  name: string | null,
+) {
+  if (!name) return null;
+  const matches = entries.filter(
+    (e) => e.usable && e.name.trim() === name.trim(),
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
+export function cyclesOnDay(cycles: Row[], plotId: string, day: string) {
+  return cycles.filter(
+    (c) => c.plot_id === plotId && c.starts_on <= day && c.ends_on >= day,
+  );
+}
+
+export function initialGrowingContext(
+  plots: Row[],
+  cycles: Row[],
+  day: string,
+) {
+  if (plots.length !== 1) return { plot_id: "", cycle_id: null };
+  const plot_id = plots[0].id;
+  const choices = cyclesOnDay(cycles, plot_id, day);
+  return { plot_id, cycle_id: choices.length === 1 ? choices[0].id : null };
+}
+
+export function recordComplete(draft: Row, cycles: Row[], today: string) {
+  const { context: c, fields: f } = draft;
+  const cycle = cycles.find(
+    (r) => r.id === c.cycle_id && r.plot_id === c.plot_id,
+  );
+  const units = ["plant", "harvest", "deliver"].includes(c.activity)
+    ? ["กิโลกรัม", "กรัม", "ตัน"]
+    : ["กิโลกรัม", "กรัม", "ตัน", "ลิตร", "มิลลิลิตร"];
+  return !!(
+    cycle &&
+    c.activity_date &&
+    c.activity_date <= today &&
+    cycle.starts_on <= c.activity_date &&
+    cycle.ends_on >= c.activity_date &&
+    ["plant", "input", "harvest", "deliver"].includes(c.activity) &&
+    (c.activity !== "input" ||
+      ["fertilizer", "ferment"].includes(draft.inputKind)) &&
+    f.item?.trim() &&
+    Number.isFinite(Number(f.quantity)) &&
+    Number(f.quantity) > 0 &&
+    units.includes(f.unit) &&
+    (!draft.registry || draft.registry.allowed_units.includes(f.unit)) &&
+    (c.activity !== "deliver" || f.destination?.trim()) &&
+    (f.sacks == null ||
+      (Number.isInteger(Number(f.sacks)) && Number(f.sacks) > 0))
+  );
+}

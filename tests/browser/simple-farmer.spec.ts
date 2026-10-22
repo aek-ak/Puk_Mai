@@ -63,7 +63,7 @@ test("three main actions carry a planted rice cycle into harvest and delivery wi
   await page.getByText("กรอกเอง / แก้รายละเอียด", { exact: true }).click();
   await page.getByLabel("ปริมาณ", { exact: true }).fill("80");
   await page.getByLabel("หน่วย", { exact: true }).selectOption("กิโลกรัม");
-  await page.getByRole("button", { name: "ไปต่อ", exact: true }).click();
+  await page.getByRole("button", { name: "ตรวจข้อมูล", exact: true }).click();
   await page.getByRole("button", { name: "ยืนยันและส่ง", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "ส่งกิจกรรมเรียบร้อย" }),

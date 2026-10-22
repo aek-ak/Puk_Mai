@@ -33,6 +33,12 @@ import {
 } from "./client";
 import { loadLocal, saveLocal, removeLocal } from "./offline";
 import VoiceInput from "./VoiceInput";
+import {
+  cyclesOnDay,
+  initialGrowingContext,
+  recordComplete,
+  uniqueRegistryMatch,
+} from "./recordFlow";
 import WorkDetail from "./WorkDetail";
 
 type Props = {
@@ -62,7 +68,7 @@ type LocalDraft = {
 };
 const empty = (today: string): LocalDraft => ({
   id: crypto.randomUUID(),
-  step: 1,
+  step: 2,
   context: {
     plot_id: "",
     cycle_id: null,
@@ -450,12 +456,20 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       workspace.user.role === "extension",
     ),
     [manualEntry, setManualEntry] = useState(false),
+    [reviewEdit, setReviewEdit] = useState<string | null>(null),
     [replaceFor, setReplaceFor] = useState<Entity | null>(null);
   const dirty = useRef<Record<string, number>>({}),
     syncing = useRef(false),
     choicesRequest = useRef(0),
     draftRef = useRef(draft);
+  const recordHeading = useRef<HTMLHeadingElement>(null);
   draftRef.current = draft;
+  useEffect(() => {
+    if (view === "record" && loaded && !saved) {
+      recordHeading.current?.focus({ preventScroll: true });
+      recordHeading.current?.scrollIntoView({ block: "start" });
+    }
+  }, [view, loaded, draft.step, saved?.id]);
   const set = (patch: Partial<LocalDraft>) =>
     setDraft((d) => ({ ...d, ...patch }));
   const field = (name: string, value: any) => {
@@ -464,6 +478,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       ...d,
       fields: { ...d.fields, [name]: value },
       touched: { ...dirty.current },
+      confirmed: false,
     }));
   };
   const ctx = (name: string, value: any) => {
@@ -498,6 +513,57 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       registry: product ? null : d.registry,
       touched: { ...dirty.current },
       confirmed: false,
+      step:
+        d.step <= 2 &&
+        cycleId &&
+        cycle &&
+        cycle.starts_on <= d.context.activity_date &&
+        cycle.ends_on >= d.context.activity_date &&
+        (d.context.activity === "plant" || d.inputKind)
+          ? 3
+          : d.step,
+    }));
+  };
+  const chooseCareActivity = (
+    activity: string,
+    inputKind: LocalDraft["inputKind"],
+  ) => {
+    const current = draftRef.current;
+    const changed =
+      current.context.activity !== activity ||
+      (!!current.inputKind && current.inputKind !== inputKind);
+    if (changed) dirty.current = {};
+    setTarget(null);
+    setQuery("");
+    setDraft((d) => ({
+      ...d,
+      context: { ...d.context, activity },
+      inputKind,
+      step: cyclesOnDay(
+        workspace.cycles,
+        d.context.plot_id,
+        d.context.activity_date,
+      ).some((c) => c.id === d.context.cycle_id)
+        ? 3
+        : 2,
+      ...(changed
+        ? {
+            registry: null,
+            proposal: null,
+            proposals: [],
+            voiceText: undefined,
+            blob: null,
+            fields: {
+              item: null,
+              quantity: null,
+              unit: null,
+              sacks: null,
+              destination: null,
+            },
+            touched: {},
+          }
+        : {}),
+      confirmed: false,
     }));
   };
   useEffect(() => {
@@ -506,7 +572,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       .then(([d, o]) => {
         if (active) {
           if (d) {
-            setDraft(d);
+            setDraft({ ...d, step: d.step === 1 ? 2 : d.step });
             dirty.current = d.touched || {};
           }
           setOutbox(o || []);
@@ -530,6 +596,25 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
       setMessage("เก็บร่างในเครื่องไม่สำเร็จ กรุณาอย่าปิดหน้าต่าง"),
     );
   }, [draft, loaded, key]);
+  useEffect(() => {
+    if (!loaded || view !== "record" || draft.step > 2 || draft.context.plot_id)
+      return;
+    const context = initialGrowingContext(
+      workspace.plots,
+      workspace.cycles,
+      draft.context.activity_date,
+    );
+    if (context.plot_id)
+      setDraft((d) => ({ ...d, context: { ...d.context, ...context } }));
+  }, [
+    loaded,
+    view,
+    draft.step,
+    draft.context.plot_id,
+    draft.context.activity_date,
+    workspace.plots,
+    workspace.cycles,
+  ]);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener("online", update);
@@ -715,6 +800,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     setDraft((d) => ({
       ...d,
       registry: entry,
+      confirmed: false,
       fields: { ...d.fields, item: entry.name, unit: entry.allowed_units[0] },
       touched: { ...dirty.current },
     }));
@@ -757,13 +843,19 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
         result.suggested_context?.activity_date
       )
         context.activity_date = result.suggested_context.activity_date;
-      return {
+      const next = {
         ...d,
         fields,
         context,
         proposal: {
           ...result,
           fieldTarget,
+          item_notice:
+            fieldTarget && fieldTarget !== "item"
+              ? !d.proposal?.fieldTarget || d.proposal.fieldTarget === "item"
+                ? d.proposal?.item_notice || null
+                : null
+              : result.item_notice,
           conflicts: fieldTarget
             ? [
                 ...new Set([
@@ -779,11 +871,21 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
               result,
             ].slice(-20)
           : [result],
-        registry: fields.item !== d.fields.item ? null : d.registry,
+        registry:
+          fields.item !== d.fields.item
+            ? uniqueRegistryMatch(entries, fields.item)
+            : d.registry,
         confirmed: false,
       };
+      if (
+        recordComplete(next, workspace.cycles, workspace.today) &&
+        (result.item_candidates?.length || 0) <= 1
+      )
+        next.step = 4;
+      return next;
     });
-    setMessage("เสนอข้อมูลแล้ว ช่องที่คุณแก้เองยังเก็บไว้ตามเดิม");
+    setReviewEdit(null);
+    setMessage("");
   };
   const useSpokenDetails = () => {
     setDraft((d) => {
@@ -809,17 +911,28 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     });
     setMessage("ใช้รายละเอียดจากคำพูดแล้ว ตรวจชื่อ ปริมาณ และหน่วยก่อนกดไปต่อ");
   };
-  const valid =
-    !!draft.context.plot_id &&
-    !!draft.context.cycle_id &&
-    !!draft.context.activity_date &&
-    !!draft.fields.item?.trim() &&
-    Number(draft.fields.quantity) > 0 &&
-    !!draft.fields.unit &&
-    (draft.context.activity !== "deliver" ||
-      !!draft.fields.destination?.trim()) &&
-    (!["plant", "harvest", "deliver"].includes(draft.context.activity) ||
-      ["กิโลกรัม", "กรัม", "ตัน"].includes(draft.fields.unit));
+  const valid = recordComplete(draft, workspace.cycles, workspace.today);
+  const validGrowingContext =
+    cyclesOnDay(
+      workspace.cycles,
+      draft.context.plot_id,
+      draft.context.activity_date,
+    ).some((c) => c.id === draft.context.cycle_id) &&
+    draft.context.activity_date <= workspace.today;
+  useEffect(() => {
+    if (
+      view === "record" &&
+      draft.context.activity === "deliver" &&
+      !draft.fields.destination &&
+      !dirty.current.destination &&
+      entries.length === 1
+    ) {
+      setDraft((d) => ({
+        ...d,
+        fields: { ...d.fields, destination: entries[0].name },
+      }));
+    }
+  }, [view, draft.context.activity, draft.fields.destination, entries]);
   const needsConfirm =
     !!draft.proposal &&
     (draft.proposal.conflicts.length > 0 ||
@@ -875,7 +988,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     setDetail(null);
     setMessage("");
     setChoosingWork(user.role === "extension");
-    navigate("record");
+    navigate(user.role === "farmer" ? "home" : "record");
   };
   const read = () => {
     const voices = window.speechSynthesis?.getVoices() || [];
@@ -1000,7 +1113,11 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     draft.fields.destination ||
     (draft.quickStart
       ? Object.values(draft.touched).some((n) => n > 0)
-      : draft.fields.item || draft.step > 1)
+      : draft.fields.item ||
+        Object.values(draft.touched).some((n) => n > 0) ||
+        draft.inputKind ||
+        draft.context.activity === "plant" ||
+        draft.step >= 3)
   );
   const startWork = (activity: string, source?: Entity) => {
     if (!saved && hasDraft) {
@@ -1012,11 +1129,20 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     }
     const next = empty(workspace.today);
     next.context.activity = activity;
+    Object.assign(
+      next.context,
+      initialGrowingContext(workspace.plots, workspace.cycles, workspace.today),
+    );
     if (source) {
       next.context.plot_id = source.plot.id;
       next.context.cycle_id = source.cycle.id;
       next.fields.item =
         activity === "deliver" ? source.fields.item : source.cycle.crop;
+      next.fields.unit = ["กิโลกรัม", "กรัม", "ตัน"].includes(
+        source.fields.unit,
+      )
+        ? source.fields.unit
+        : "กิโลกรัม";
       next.step = 3;
       next.quickStart = true;
     }
@@ -1025,6 +1151,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
     setSaved(null);
     setTarget(null);
     setManualEntry(false);
+    setReviewEdit(null);
     setMessage("");
     setWorkList(null);
     setChoosingWork(false);
@@ -1556,109 +1683,144 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
             <div className="intro">
               <div>
                 <span className="eyebrow">
-                  {draft.quickStart
-                    ? draft.step === 4
-                      ? "ตรวจแล้วส่ง"
-                      : activityNames[draft.context.activity]
-                    : `ขั้นที่ ${draft.step} จาก 4`}
+                  {draft.step <= 2
+                    ? "เลือกงาน"
+                    : draft.step === 3
+                      ? "บอกสิ่งที่ทำ"
+                      : "ตรวจแล้วส่ง"}
                 </span>
-                <h1>
+                <h1
+                  ref={recordHeading}
+                  tabIndex={-1}
+                  className="record-heading"
+                >
                   {draft.quickStart && draft.step === 3
                     ? draft.context.activity === "harvest"
                       ? "เก็บเกี่ยวได้เท่าไร"
                       : "ส่งผลผลิตเท่าไร"
-                    : [
-                        "",
-                        "วันนี้ทำแปลงไหน",
-                        "วันนี้ทำอะไร",
-                        "ใส่รายละเอียด",
-                        "ตรวจแล้วส่ง",
-                      ][draft.step]}
+                    : draft.step <= 2
+                      ? "วันนี้ทำอะไร"
+                      : draft.step === 3
+                        ? "บอกสิ่งที่ทำ"
+                        : "ตรวจแล้วส่ง"}
                 </h1>
                 <p>
                   {draft.step === 3
-                    ? "พูดครั้งเดียวได้ทั้งชื่อ ปริมาณ และหน่วย หรือเลือกกรอกเอง"
+                    ? "กดพูด หรือเปิดกรอกเอง ข้อมูลครบแล้วจะแสดงให้ตรวจก่อนส่ง"
                     : draft.step === 4
-                      ? "ตรวจข้อมูลล่าสุดก่อนส่งให้ทีมส่งเสริม"
-                      : "ข้อมูลที่เลือกจะใช้ในขั้นต่อไป"}
+                      ? "แตะข้อมูลที่ต้องการแก้ แล้วกดส่งครั้งเดียว"
+                      : "เลือกงานแล้วเริ่มบันทึกได้เลย"}
                 </p>
               </div>
             </div>
             <section className="panel farmer-form">
-              {draft.step === 1 && (
+              {draft.step <= 2 && (
                 <>
-                  <div className="farm-plots">
-                    {workspace.plots.map((p) => (
-                      <button
-                        className={
-                          "farm-plot " +
-                          (p.id === draft.context.plot_id ? "chosen" : "")
-                        }
-                        key={p.id}
-                        onClick={() => chooseGrowingContext(p.id, p.cycle_id)}
-                      >
-                        <span className="plot-pictogram">
-                          <Leaf size={33} />
+                  {workspace.plots.length === 1 &&
+                  validGrowingContext &&
+                  draft.context.plot_id &&
+                  draft.context.cycle_id ? (
+                    <div className="selected-growing-context">
+                      <MapPin size={25} aria-hidden="true" />
+                      <div>
+                        <strong>{plot?.name}</strong>
+                        <span>
+                          {crop} ·{" "}
+                          {
+                            workspace.cycles.find(
+                              (c) => c.id === draft.context.cycle_id,
+                            )?.name
+                          }
                         </span>
-                        <div>
-                          <h3>{p.name}</h3>
-                          <p>
-                            {p.crop} · {p.area} ไร่
-                          </p>
-                          <small>
-                            {
-                              workspace.members.find(
-                                (m) => m.id === p.member_id,
-                              )?.name
-                            }{" "}
-                            · {p.cycle}
-                          </small>
-                        </div>
-                        <span className="radio-check">
-                          {p.id === draft.context.plot_id && (
-                            <Check size={16} />
-                          )}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                  {draft.context.plot_id && (
-                    <label className="spaced">
-                      รอบปลูก
-                      <select
-                        value={draft.context.cycle_id || ""}
-                        onChange={(e) =>
-                          chooseGrowingContext(
-                            draft.context.plot_id,
-                            e.target.value,
-                          )
-                        }
-                      >
-                        {workspace.cycles
-                          .filter((c) => c.plot_id === draft.context.plot_id)
-                          .map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} ·{" "}
-                              {(
+                      </div>
+                    </div>
+                  ) : (
+                    <section
+                      className="growing-choice"
+                      aria-label="เลือกแปลงและชุดปลูก"
+                    >
+                      <h2>ทำแปลงไหน</h2>
+                      <div className="farm-plots">
+                        {workspace.plots.map((p) => (
+                          <button
+                            className={
+                              "farm-plot " +
+                              (p.id === draft.context.plot_id ? "chosen" : "")
+                            }
+                            key={p.id}
+                            onClick={() => {
+                              const choices = cyclesOnDay(
+                                workspace.cycles,
+                                p.id,
+                                draft.context.activity_date,
+                              );
+                              chooseGrowingContext(
+                                p.id,
+                                choices.length === 1 ? choices[0].id : "",
+                              );
+                            }}
+                          >
+                            <span className="plot-pictogram">
+                              <Leaf size={33} />
+                            </span>
+                            <div>
+                              <h3>{p.name}</h3>
+                              <p>
+                                {p.crop} · {p.area} ไร่
+                              </p>
+                              <small>
                                 {
-                                  Organic: "อินทรีย์",
-                                  T1: "ปรับเปลี่ยนปีที่ 1",
-                                  T2: "ปรับเปลี่ยนปีที่ 2",
-                                } as Record<string, string>
-                              )[c.standard] || c.standard}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
+                                  workspace.members.find(
+                                    (m) => m.id === p.member_id,
+                                  )?.name
+                                }{" "}
+                                · {p.cycle}
+                              </small>
+                            </div>
+                            <span className="radio-check">
+                              {p.id === draft.context.plot_id && (
+                                <Check size={16} />
+                              )}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                      {draft.context.plot_id && (
+                        <label className="spaced">
+                          ปลูกชุดไหน
+                          <select
+                            value={draft.context.cycle_id || ""}
+                            onChange={(e) =>
+                              chooseGrowingContext(
+                                draft.context.plot_id,
+                                e.target.value,
+                              )
+                            }
+                          >
+                            <option value="">เลือกชุดปลูก</option>
+                            {workspace.cycles
+                              .filter(
+                                (c) => c.plot_id === draft.context.plot_id,
+                              )
+                              .map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name} · {c.crop} · {dayLabel(c.starts_on)}{" "}
+                                  ถึง {dayLabel(c.ends_on)} ·{" "}
+                                  {(
+                                    {
+                                      Organic: "อินทรีย์",
+                                      T1: "ปรับเปลี่ยนปีที่ 1",
+                                      T2: "ปรับเปลี่ยนปีที่ 2",
+                                    } as Record<string, string>
+                                  )[c.standard] || c.standard}
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      )}
+                    </section>
                   )}
-                </>
-              )}
-              {draft.step === 2 && (
-                <>
-                  <div className="context-strip">
-                    <MapPin size={17} />
-                    {plot?.name}
-                  </div>
+
                   {["harvest", "deliver"].includes(draft.context.activity) ? (
                     <p className="notice">
                       {activityNames[draft.context.activity]} ·
@@ -1688,35 +1850,12 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                               : "")
                           }
                           key={name}
-                          onClick={() => {
-                            if (
-                              draft.context.activity === id &&
-                              (id === "plant" || draft.inputKind === inputKind)
+                          onClick={() =>
+                            chooseCareActivity(
+                              id,
+                              inputKind as LocalDraft["inputKind"],
                             )
-                              return;
-                            dirty.current = {};
-                            setQuery("");
-                            setTarget(null);
-                            setDraft((d) => ({
-                              ...d,
-                              context: { ...d.context, activity: id },
-                              inputKind: inputKind as LocalDraft["inputKind"],
-                              registry: null,
-                              proposal: null,
-                              proposals: [],
-                              voiceText: undefined,
-                              blob: null,
-                              fields: {
-                                item: null,
-                                quantity: null,
-                                unit: null,
-                                sacks: null,
-                                destination: null,
-                              },
-                              touched: {},
-                              confirmed: false,
-                            }));
-                          }}
+                          }
                         >
                           <Leaf size={24} />
                           <strong>{name}</strong>
@@ -1751,75 +1890,57 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                     <CalendarDays size={17} />
                     {dayLabel(draft.context.activity_date)}
                   </div>
-                  <VoiceInput
-                    inputKind={draft.inputKind}
-                    example={speechExample}
-                    context={draft.context}
-                    blob={draft.blob}
-                    onBlob={(b) =>
-                      set({
-                        blob: b,
-                        ...(!target
-                          ? { proposal: null, proposals: [], confirmed: false }
-                          : {}),
-                      })
-                    }
-                    textState={draft.voiceText}
-                    onTextState={(patch) =>
-                      setDraft((d) => ({
-                        ...d,
-                        voiceText: {
-                          raw: d.voiceText?.raw || "",
-                          typed: d.voiceText?.typed || "",
-                          ...patch,
-                        },
-                      }))
-                    }
-                    onStarted={() => ({ ...dirty.current })}
-                    onResult={proposal}
-                    target={target}
-                    onDone={() => setTarget(null)}
-                  />
+                  {(!manualEntry || !!target) && (
+                    <VoiceInput
+                      inputKind={draft.inputKind}
+                      example={speechExample}
+                      context={draft.context}
+                      blob={draft.blob}
+                      onBlob={(b) =>
+                        set({
+                          blob: b,
+                          ...(!target
+                            ? {
+                                proposal: null,
+                                proposals: [],
+                                confirmed: false,
+                              }
+                            : {}),
+                        })
+                      }
+                      textState={draft.voiceText}
+                      onTextState={(patch) =>
+                        setDraft((d) => ({
+                          ...d,
+                          voiceText: {
+                            raw: d.voiceText?.raw || "",
+                            typed: d.voiceText?.typed || "",
+                            ...patch,
+                          },
+                        }))
+                      }
+                      onStarted={() => ({ ...dirty.current })}
+                      onResult={proposal}
+                      target={target}
+                      onDone={() => setTarget(null)}
+                    />
+                  )}
                   {draft.proposal && (
                     <section
                       className="spoken-review"
                       aria-label="ตรวจข้อมูลจากคำพูด"
                     >
                       <h2>
-                        <CheckCircle2 size={24} /> ได้ยินแล้ว ตรวจข้อมูลนี้
+                        <CheckCircle2 size={24} /> ได้ยินแล้ว
+                        ขอข้อมูลเพิ่มอีกนิด
                       </h2>
                       <p>
                         {draft.proposal.item_notice
                           ? "ตรวจชื่อรายการด้านล่างก่อนกดไปต่อ"
                           : spokenChanges
                             ? "บางช่องยังเป็นค่าที่คุณแก้เอง กดปุ่มเพื่อใช้ข้อมูลนี้"
-                            : "ใส่รายละเอียดนี้ให้แล้ว กดไปต่อเพื่อตรวจอีกครั้ง"}
+                            : "เติมเฉพาะข้อมูลที่ยังขาด แล้วตรวจสรุปก่อนส่ง"}
                       </p>
-                      <div className="proposal-grid">
-                        {Object.entries(draft.proposal.fields)
-                          .filter(
-                            ([k, v]) =>
-                              v != null &&
-                              (!draft.proposal.fieldTarget ||
-                                draft.proposal.fieldTarget === k),
-                          )
-                          .map(([k, v]) => (
-                            <span key={k}>
-                              {
-                                (
-                                  {
-                                    item: "รายการ",
-                                    quantity: "ปริมาณ",
-                                    unit: "หน่วย",
-                                    sacks: "กระสอบ",
-                                    destination: "จุดรับ",
-                                  } as any
-                                )[k]
-                              }
-                              : {String(v)}
-                            </span>
-                          ))}
-                      </div>
                       {draft.proposal.item_notice && (
                         <div className="notice" role="alert">
                           <AlertCircle size={22} />
@@ -1875,138 +1996,54 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                     <summary>กรอกเอง / แก้รายละเอียด</summary>
                     {["input", "plant"].includes(draft.context.activity) && (
                       <>
-                        <h2>
-                          <Star size={20} />
-                          รายการโปรด
-                        </h2>
-                        <div className="favorite-buttons">
-                          {favorites.map((f) => (
-                            <button
-                              key={f.id}
-                              className={
-                                "secondary " + (!f.usable ? "unavailable" : "")
-                              }
-                              disabled={!f.usable && !draft.alreadyUsed}
-                              onClick={() => select(f)}
-                            >
-                              <Star size={18} />
-                              <span>
-                                {f.name}
-                                <small>
-                                  {f.usable
-                                    ? "พร้อมใช้"
-                                    : f.reasons?.join(", ")}
-                                </small>
-                              </span>
-                            </button>
-                          ))}
+                        <div
+                          className="quick-record-items"
+                          aria-label="รายการที่เลือกใช้ได้"
+                        >
+                          {[...favorites, ...recent, ...entries]
+                            .filter(
+                              (e, i, all) =>
+                                (e.usable || draft.alreadyUsed) &&
+                                all.findIndex((x) => x.id === e.id) === i,
+                            )
+                            .slice(0, 3)
+                            .map((e) => (
+                              <button
+                                className="secondary"
+                                key={e.id}
+                                onClick={() => select(e)}
+                              >
+                                {e.name}
+                              </button>
+                            ))}
                         </div>
-                        {recent.length > 0 && (
-                          <details className="recent-list">
-                            <summary>
-                              <History size={18} />
-                              ใช้ล่าสุด (แยกจากรายการโปรด)
-                            </summary>
-                            {recent
-                              .filter((r) => r.category !== "receiving_point")
-                              .map((r) => (
-                                <button
-                                  key={r.id}
-                                  className="text-button"
-                                  onClick={() => select(r)}
-                                >
-                                  <Leaf size={16} />
-                                  {r.name}
-                                </button>
-                              ))}
-                          </details>
-                        )}
-                        <details className="registry-picker">
-                          <summary>
-                            <BookOpen size={24} />{" "}
-                            {draft.context.activity === "plant"
-                              ? "เลือกเมล็ดพันธุ์ / ค้นหารายการ"
-                              : draft.inputKind === "fertilizer"
-                                ? "เลือกปุ๋ย / ค้นหารายการ"
-                                : draft.inputKind === "ferment"
-                                  ? "เลือกน้ำหมัก / ค้นหารายการ"
-                                  : "เลือกปุ๋ยหรือน้ำหมัก / ค้นหารายการ"}
-                          </summary>
-                          <label className="spaced">
-                            ค้นหารายการจากทะเบียน
-                            <input
-                              value={query}
-                              onChange={(e) => setQuery(e.target.value)}
-                              placeholder="ชื่อ รหัส หรือชื่อเรียกอื่น"
-                            />
-                          </label>
+                        <datalist id="record-item-list">
+                          {entries
+                            .filter((e) => e.usable || draft.alreadyUsed)
+                            .map((e) => (
+                              <option key={e.id} value={e.name} />
+                            ))}
+                        </datalist>
+                        <details className="record-options">
+                          <summary>หาไม่พบ / แจ้งสิ่งที่ใช้ไปแล้ว</summary>
                           <label className="checkbox">
                             <input
                               type="checkbox"
                               checked={draft.alreadyUsed}
                               onChange={(e) =>
-                                set({ alreadyUsed: e.target.checked })
+                                set({
+                                  alreadyUsed: e.target.checked,
+                                  confirmed: false,
+                                })
                               }
                             />
                             แจ้งสิ่งที่ใช้ไปแล้ว รวมรายการที่ยังไม่อนุมัติ
                           </label>
-                          <div className="registry-results">
-                            {entries.map((e) => (
-                              <div
-                                className={
-                                  "registry-row " +
-                                  (draft.registry?.id === e.id ? "chosen" : "")
-                                }
-                                key={e.id}
-                              >
-                                <button
-                                  className="registry-select"
-                                  onClick={() => select(e)}
-                                >
-                                  <Leaf size={20} />
-                                  <span>
-                                    <strong>{e.name}</strong>
-                                    <small>
-                                      {e.formula} ·{" "}
-                                      {e.usable
-                                        ? "พร้อมใช้"
-                                        : e.reasons?.join(", ")}
-                                    </small>
-                                  </span>
-                                  {draft.registry?.id === e.id && (
-                                    <Check size={18} />
-                                  )}
-                                </button>
-                                <button
-                                  className="text-button"
-                                  aria-label={"ปักหมุด " + e.name}
-                                  onClick={() => void pin(e)}
-                                >
-                                  <Star size={18} />
-                                  <span>ปักหมุด</span>
-                                </button>
-                              </div>
-                            ))}
-                          </div>
                           <button
-                            className="text-button"
-                            onClick={() => {
-                              set({ registry: null });
-                              field("item", query || draft.fields.item);
-                              setMessage(
-                                "ระบุชื่อที่ใช้จริงได้ รายการนอกทะเบียนจะส่งให้เจ้าหน้าที่ตรวจ",
-                              );
-                            }}
-                          >
-                            <Plus size={17} />
-                            ไม่ใช่รายการเหล่านี้ / ระบุชื่อที่ใช้จริง
-                          </button>
-                          <button
-                            className="text-button"
+                            className="secondary"
                             onClick={() => setRequestNew(true)}
                           >
-                            <Plus size={17} />
-                            ขอเพิ่มรายการในทะเบียน
+                            ขอเพิ่มรายการ
                           </button>
                         </details>
                       </>
@@ -2017,10 +2054,19 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                         <div className="field-with-voice">
                           <input
                             aria-label="รายการ"
+                            list="record-item-list"
                             value={draft.fields.item || ""}
                             onChange={(e) => {
-                              set({ registry: null });
-                              field("item", e.target.value);
+                              const entry = entries.find(
+                                (x) =>
+                                  x.name === e.target.value &&
+                                  (x.usable || draft.alreadyUsed),
+                              );
+                              if (entry) select(entry);
+                              else {
+                                set({ registry: null });
+                                field("item", e.target.value);
+                              }
                             }}
                           />
                         </div>
@@ -2148,70 +2194,223 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
               )}
               {draft.step === 4 && (
                 <>
-                  <div className="review-heading">
-                    <CheckCircle2 size={35} />
-                    <div>
-                      <h2>งานนี้ ตรงตามที่ทำไหม</h2>
-                      <p>ข้อมูลที่ส่งเป็นข้อมูลล่าสุดหลังคุณแก้ไข</p>
-                    </div>
-                  </div>
-                  <div className="summary-grid">
-                    <span>
+                  {draft.proposal?.item_notice && (
+                    <p className="notice" role="alert">
+                      {draft.proposal.item_notice}
+                    </p>
+                  )}
+                  {spokenChanges && (
+                    <details className="record-options">
+                      <summary>คำพูดต่างจากค่าที่คุณกรอกไว้</summary>
+                      <p>
+                        เก็บค่าที่คุณแก้เองไว้แล้ว ตรวจสรุปนี้
+                        หรือเลือกใช้ข้อมูลจากคำพูดแทน
+                      </p>
+                      <button className="secondary" onClick={useSpokenDetails}>
+                        ใช้รายละเอียดจากคำพูด
+                      </button>
+                    </details>
+                  )}
+                  <div className="summary-grid editable-summary">
+                    <button
+                      className="review-value"
+                      onClick={() => {
+                        set({ step: 2 });
+                        setReviewEdit(null);
+                      }}
+                      disabled={!!draft.quickStart}
+                    >
                       แปลง<strong>{plot?.name}</strong>
-                    </span>
-                    <span>
+                      <small>
+                        {
+                          workspace.cycles.find(
+                            (c) => c.id === draft.context.cycle_id,
+                          )?.name
+                        }
+                      </small>
+                    </button>
+                    <button
+                      className="review-value"
+                      onClick={() => setReviewEdit("date")}
+                    >
                       วันที่
                       <strong>{dayLabel(draft.context.activity_date)}</strong>
-                    </span>
+                      <small>แตะเพื่อแก้</small>
+                    </button>
                     <span>
                       กิจกรรม
                       <strong>
                         {activityLabel(draft.context.activity, draft.inputKind)}
                       </strong>
                     </span>
-                    <span>
+                    <button
+                      className="review-value"
+                      onClick={() => setReviewEdit("item")}
+                    >
                       รายการ<strong>{draft.fields.item}</strong>
-                    </span>
-                    <span>
+                      <small>แตะเพื่อแก้</small>
+                    </button>
+                    <button
+                      className="review-value"
+                      onClick={() => setReviewEdit("quantity")}
+                    >
                       ปริมาณ
                       <strong>
                         {draft.fields.quantity} {draft.fields.unit}
                       </strong>
-                    </span>
-                    {draft.fields.destination && (
-                      <span>
-                        จุดรับ<strong>{draft.fields.destination}</strong>
-                      </span>
+                      <small>แตะเพื่อแก้</small>
+                    </button>
+                    {draft.context.activity === "deliver" && (
+                      <>
+                        <button
+                          className="review-value"
+                          onClick={() => setReviewEdit("destination")}
+                        >
+                          จุดรับ<strong>{draft.fields.destination}</strong>
+                          <small>แตะเพื่อแก้</small>
+                        </button>
+                        <button
+                          className="review-value"
+                          onClick={() => setReviewEdit("sacks")}
+                        >
+                          จำนวนกระสอบ
+                          <strong>{draft.fields.sacks ?? "ไม่ได้ระบุ"}</strong>
+                          <small>ถ้ามี · แตะเพื่อแก้</small>
+                        </button>
+                      </>
                     )}
                   </div>
-                  <details className="record-options">
-                    <summary>แก้วันที่ / ฟังสรุป</summary>
-                    <label className="spaced">
-                      วันที่ทำกิจกรรม
-                      <div className="field-with-voice">
-                        <input
-                          type="date"
-                          max={workspace.today}
-                          value={draft.context.activity_date}
-                          onChange={(e) => ctx("activity_date", e.target.value)}
-                        />
-                        <button
-                          className="secondary"
-                          onClick={() => {
-                            setTarget("activity_date");
-                            set({ step: 3 });
-                          }}
-                        >
-                          <Mic size={17} />
-                          พูดแก้
-                        </button>
-                      </div>
-                    </label>
-                    <button className="secondary spaced" onClick={read}>
-                      <Volume2 size={22} /> อ่านสรุปข้อมูลล่าสุด
-                    </button>
-                    {readMessage && <p className="muted">{readMessage}</p>}
-                  </details>
+                  {reviewEdit && (
+                    <section
+                      className="inline-review-edit"
+                      aria-label="แก้ข้อมูลก่อนส่ง"
+                    >
+                      {reviewEdit === "date" ? (
+                        <label>
+                          วันที่ทำงาน
+                          <input
+                            autoFocus
+                            type="date"
+                            max={workspace.today}
+                            value={draft.context.activity_date}
+                            onChange={(e) =>
+                              ctx("activity_date", e.target.value)
+                            }
+                          />
+                        </label>
+                      ) : reviewEdit === "quantity" ? (
+                        <div className="form-grid">
+                          <label>
+                            ปริมาณ
+                            <input
+                              autoFocus
+                              type="number"
+                              min="0.001"
+                              step="any"
+                              inputMode="decimal"
+                              value={draft.fields.quantity ?? ""}
+                              onChange={(e) =>
+                                field(
+                                  "quantity",
+                                  e.target.value === ""
+                                    ? null
+                                    : Number(e.target.value),
+                                )
+                              }
+                            />
+                          </label>
+                          <label>
+                            หน่วย
+                            <select
+                              value={draft.fields.unit || ""}
+                              onChange={(e) => field("unit", e.target.value)}
+                            >
+                              {(["plant", "harvest", "deliver"].includes(
+                                draft.context.activity,
+                              )
+                                ? ["กิโลกรัม", "กรัม", "ตัน"]
+                                : [
+                                    "กิโลกรัม",
+                                    "กรัม",
+                                    "ตัน",
+                                    "ลิตร",
+                                    "มิลลิลิตร",
+                                  ]
+                              ).map((u) => (
+                                <option key={u}>{u}</option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                      ) : (
+                        <label>
+                          {reviewEdit === "item"
+                            ? itemLabel
+                            : reviewEdit === "sacks"
+                              ? "จำนวนกระสอบ (ถ้ามี)"
+                              : "จุดรับผลผลิต"}
+                          <input
+                            autoFocus
+                            type={reviewEdit === "sacks" ? "number" : "text"}
+                            min={reviewEdit === "sacks" ? 1 : undefined}
+                            step={reviewEdit === "sacks" ? 1 : undefined}
+                            value={draft.fields[reviewEdit] ?? ""}
+                            onChange={(e) => {
+                              if (reviewEdit === "item") {
+                                const entry = uniqueRegistryMatch(
+                                  entries,
+                                  e.target.value,
+                                );
+                                if (entry) {
+                                  select(entry);
+                                  return;
+                                }
+                                set({ registry: null });
+                              }
+                              field(
+                                reviewEdit,
+                                reviewEdit === "sacks"
+                                  ? e.target.value === ""
+                                    ? null
+                                    : Number(e.target.value)
+                                  : e.target.value,
+                              );
+                            }}
+                          />
+                        </label>
+                      )}
+                      <button
+                        className="secondary"
+                        onClick={() => setReviewEdit(null)}
+                      >
+                        <Check size={20} />
+                        แก้เสร็จแล้ว
+                      </button>
+                    </section>
+                  )}
+                  <button className="text-button read-summary" onClick={read}>
+                    <Volume2 size={22} />
+                    ฟังสรุป
+                  </button>
+                  {readMessage && <p role="status">{readMessage}</p>}
+                  {draft.proposal?.source?.text && (
+                    <details className="record-options">
+                      <summary>คำพูดที่ได้ยิน</summary>
+                      <p>{draft.proposal.source.text}</p>
+                    </details>
+                  )}
+                  {(draft.evidence.length > 0 || draft.note) && (
+                    <p className="field-help">
+                      แนบหลักฐาน {draft.evidence.length} ไฟล์{" "}
+                      {draft.note ? "· มีหมายเหตุแนบไปด้วย" : ""}
+                    </p>
+                  )}
+                  {!valid && (
+                    <p className="notice" role="alert">
+                      ข้อมูลยังไม่ครบ หรือวันที่/หน่วยไม่ตรงกับชุดปลูก
+                      กรุณาแก้ช่องที่เปลี่ยนก่อนส่ง
+                    </p>
+                  )}
                   {needsConfirm && (
                     <div className="conflict-box">
                       <strong>
@@ -2237,7 +2436,8 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                           )}
                         </button>
                       )}
-                      {draft.proposal.suggested_context?.plot_id &&
+                      {!draft.quickStart &&
+                        draft.proposal.suggested_context?.plot_id &&
                         draft.proposal.suggested_context.plot_id !==
                           draft.context.plot_id && (
                           <button
@@ -2314,17 +2514,17 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                       else navigate("home");
                       return;
                     }
-                    draft.step === 1
+                    draft.step <= 2
                       ? user.role === "extension"
                         ? setChoosingWork(true)
                         : navigate("home")
-                      : set({ step: draft.step - 1 });
+                      : set({ step: Math.max(2, draft.step - 1) });
                   }}
                 >
                   <ArrowLeft size={18} />
                   ย้อนกลับ
                 </button>
-                {draft.step < 4 ? (
+                {draft.step <= 2 ? null : draft.step < 4 ? (
                   <button
                     className="primary"
                     disabled={
@@ -2338,7 +2538,7 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
                     }
                     onClick={() => set({ step: draft.step + 1 })}
                   >
-                    ไปต่อ
+                    ตรวจข้อมูล
                     <ArrowRight size={18} />
                   </button>
                 ) : (

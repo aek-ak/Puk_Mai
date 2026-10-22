@@ -134,7 +134,7 @@ for (const role of cases) {
       )
     )
       await expect(
-        page.getByRole("heading", { name: "วันนี้ทำแปลงไหน" }),
+        page.getByRole("heading", { name: "วันนี้ทำอะไร" }),
       ).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.screenshot({
@@ -344,7 +344,7 @@ test("extension can continue a member's planting into harvest and delivery", asy
   );
   await page.getByLabel("ปริมาณ", { exact: true }).fill("50");
   await page.getByLabel("หน่วย", { exact: true }).selectOption("กิโลกรัม");
-  await page.getByRole("button", { name: "ไปต่อ", exact: true }).click();
+  await page.getByRole("button", { name: "ตรวจข้อมูล", exact: true }).click();
   await page.getByRole("button", { name: "ยืนยันและส่ง", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "ส่งกิจกรรมเรียบร้อย" }),
@@ -402,11 +402,9 @@ test("changing the NC plot clears the old activity and excludes other farmers fr
     }),
   );
   await page.goto("/inspections");
-  const form = page
-    .locator(".panel")
-    .filter({
-      has: page.getByRole("heading", { name: "เปิดข้อบกพร่อง", exact: true }),
-    });
+  const form = page.locator(".panel").filter({
+    has: page.getByRole("heading", { name: "เปิดข้อบกพร่อง", exact: true }),
+  });
   await form
     .getByRole("combobox", { name: "แปลง", exact: true })
     .selectOption("plot-01");

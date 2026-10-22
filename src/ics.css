@@ -1335,10 +1335,117 @@ td .status-pill {
     font-size: 11px;
   }
 }
-/* Larger text and clear choices for the farmer's four-step record. */
+/* Larger text and clear choices for the farmer's record. */
 .farmer-form {
   font-size: 20px;
   line-height: 1.7;
+}
+.selected-growing-context {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px;
+  margin-bottom: 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--green-dark);
+}
+.selected-growing-context div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.selected-growing-context strong {
+  font-size: 24px;
+}
+.selected-growing-context span {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.growing-choice {
+  margin-bottom: 24px;
+}
+.quick-record-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 16px 0;
+}
+.farmer-form .editable-summary > .review-value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  color: var(--green-dark);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.farmer-form .editable-summary {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  gap: 12px;
+  margin-top: 12px;
+}
+.farmer-form .editable-summary > .review-value:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.farmer-form .editable-summary > .review-value small {
+  font-size: 16px;
+}
+.farmer-form .editable-summary > .review-value:not(:disabled):hover {
+  border-color: var(--green);
+}
+.inline-review-edit {
+  padding: 20px;
+  border: 2px solid var(--green);
+  border-radius: 12px;
+  margin: 18px 0;
+}
+.inline-review-edit > button {
+  margin-top: 16px;
+}
+.farmer-form .read-summary {
+  margin: 18px 0;
+}
+.record-heading {
+  scroll-margin-top: 24px;
+}
+.farmer-form :is(input, select, textarea) {
+  scroll-margin-block: 110px;
+}
+.farmer-form .panel-actions {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  padding-block: 16px;
+  z-index: 2;
+}
+@media (max-width: 640px) {
+  .farmer-form .editable-summary {
+    grid-template-columns: 1fr;
+  }
+  .farmer-form .editable-summary > :is(.review-value, span) {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 4px 10px;
+    padding: 12px;
+  }
+  .farmer-form .editable-summary strong {
+    font-size: 21px;
+  }
+  .farmer-form .editable-summary small {
+    grid-column: 2;
+  }
+  .selected-growing-context strong {
+    font-size: 21px;
+  }
 }
 .farmer-form :is(input, select, textarea) {
   font-size: 22px;

@@ -1,0 +1,175 @@
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import ts from "typescript";
+
+const source = readFileSync(
+  new URL("../src/recordFlow.ts", import.meta.url),
+  "utf8",
+);
+const compiled = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.ESNext },
+}).outputText;
+const {
+  initialGrowingContext,
+  cyclesOnDay,
+  recordComplete,
+  uniqueRegistryMatch,
+} = await import(
+  "data:text/javascript;base64," + Buffer.from(compiled).toString("base64")
+);
+const day = "2026-10-23";
+const cycle = {
+  id: "cycle-a",
+  plot_id: "plot-a",
+  starts_on: "2026-01-01",
+  ends_on: "2026-12-31",
+};
+const draft = {
+  context: {
+    plot_id: "plot-a",
+    cycle_id: "cycle-a",
+    activity: "plant",
+    activity_date: day,
+  },
+  fields: {
+    item: "เมล็ดถั่วเขียว",
+    quantity: 20,
+    unit: "กิโลกรัม",
+    sacks: null,
+    destination: null,
+  },
+  registry: null,
+};
+
+test("auto-select only an unambiguous plot and active cycle; do not guess across plots or overlapping cycles", () => {
+  assert.deepEqual(initialGrowingContext([{ id: "plot-a" }], [cycle], day), {
+    plot_id: "plot-a",
+    cycle_id: "cycle-a",
+  });
+  assert.deepEqual(
+    initialGrowingContext([{ id: "plot-a" }, { id: "plot-b" }], [cycle], day),
+    { plot_id: "", cycle_id: null },
+  );
+  assert.equal(
+    initialGrowingContext(
+      [{ id: "plot-a" }],
+      [cycle, { ...cycle, id: "overlap" }],
+      day,
+    ).cycle_id,
+    null,
+  );
+  assert.equal(
+    initialGrowingContext([{ id: "plot-a" }], [cycle], "2027-01-01").cycle_id,
+    null,
+  );
+  assert.deepEqual(cyclesOnDay([cycle], "plot-b", day), []);
+});
+
+test("review requires complete context, a positive finite quantity and correct measurement units", () => {
+  assert.equal(recordComplete(draft, [cycle], day), true);
+  for (const quantity of [null, 0, -1, Infinity, NaN])
+    assert.equal(
+      recordComplete(
+        { ...draft, fields: { ...draft.fields, quantity } },
+        [cycle],
+        day,
+      ),
+      false,
+    );
+  assert.equal(
+    recordComplete(
+      { ...draft, context: { ...draft.context, activity_date: "2026-10-24" } },
+      [cycle],
+      day,
+    ),
+    false,
+  );
+  assert.equal(
+    recordComplete(
+      { ...draft, context: { ...draft.context, plot_id: "other-plot" } },
+      [cycle],
+      day,
+    ),
+    false,
+  );
+  assert.equal(
+    recordComplete(
+      { ...draft, fields: { ...draft.fields, unit: "ลิตร" } },
+      [cycle],
+      day,
+    ),
+    false,
+  );
+  assert.equal(
+    recordComplete(
+      { ...draft, context: { ...draft.context, activity_date: "2025-12-31" } },
+      [cycle],
+      day,
+    ),
+    false,
+  );
+});
+
+test("care requires its category, delivery requires a destination, optional bags and registry units stay validated", () => {
+  const input = {
+    ...draft,
+    context: { ...draft.context, activity: "input" },
+    inputKind: "ferment",
+    fields: { ...draft.fields, unit: "ลิตร" },
+  };
+  assert.equal(recordComplete(input, [cycle], day), true);
+  assert.equal(
+    recordComplete({ ...input, inputKind: null }, [cycle], day),
+    false,
+  );
+  assert.equal(
+    recordComplete(
+      { ...input, registry: { allowed_units: ["กิโลกรัม"] } },
+      [cycle],
+      day,
+    ),
+    false,
+  );
+  const delivery = {
+    ...draft,
+    context: { ...draft.context, activity: "deliver" },
+  };
+  assert.equal(recordComplete(delivery, [cycle], day), false);
+  assert.equal(
+    recordComplete(
+      {
+        ...delivery,
+        fields: { ...delivery.fields, destination: "จุดรับ", sacks: 2 },
+      },
+      [cycle],
+      day,
+    ),
+    true,
+  );
+  assert.equal(
+    recordComplete(
+      {
+        ...delivery,
+        fields: { ...delivery.fields, destination: "จุดรับ", sacks: 1.5 },
+      },
+      [cycle],
+      day,
+    ),
+    false,
+  );
+});
+
+test("link only one exact usable registry item, retaining unknown or ambiguous names for review", () => {
+  const entry = { id: "seed-a", name: "เมล็ดถั่วเขียว", usable: true };
+  assert.equal(uniqueRegistryMatch([entry], "เมล็ดถั่วเขียว").id, "seed-a");
+  assert.equal(uniqueRegistryMatch([entry], "เมล็ดถั่วเหลือง"), null);
+  assert.equal(
+    uniqueRegistryMatch([entry, { ...entry, id: "seed-b" }], entry.name),
+    null,
+  );
+  assert.equal(
+    uniqueRegistryMatch([{ ...entry, usable: false }], entry.name),
+    null,
+  );
+});
