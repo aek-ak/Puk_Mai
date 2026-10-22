@@ -17,12 +17,12 @@
 
 ## ผลทดสอบ
 
-- ชุดเดิม 63 กรณีผ่าน และชุด auth จริง 9 กรณีผ่านบน SQLite รวม quota/private evidence
+- Backend ทั้งหมด 72 กรณีผ่านบน SQLite (11.00 วินาที) รวม auth 9 กรณีและ quota/private evidence
 - ชุด auth/role/workflow 9 กรณีผ่าน PostgreSQL บน Neon QA (162.99 วินาที) ใช้ schema ชั่วคราวแยกแต่ละกรณีและล้างหลังจบ
 - ทดสอบ runtime role บน QA และ production ว่าไม่มี superuser, CREATEDB, CREATEROLE, BYPASSRLS, CREATE schema หรือ DELETE audit
 - ส่งคำขอสร้างกิจกรรม key เดียวกันพร้อมกัน 2 คำขอ ได้ ID เดียวกัน
 - จัดล็อต 60 กก. พร้อมกันสองคำขอจากยอด 100 กก.: ได้ HTTP 200 หนึ่งคำขอและ 409 หนึ่งคำขอ จัดจริง 60 กก. เหลือ 40 กก. ผู้ตรวจภายนอกตรวจย้อนกลับได้
-- ทดสอบด้วย UI บน QA: ล็อกอินเกษตรกร บันทึกเมล็ดถั่วเขียวในแปลงขึ้นทะเบียนใหม่ ส่งเข้าคิว ล็อกอินทีมส่งเสริม/ผู้ตรวจแยกกัน และส่งต่อสามลำดับ ตรวจ login ที่ viewport มือถือ 375 พิกเซลแล้วไม่มี horizontal overflow
+- ทดสอบด้วย UI บน QA: ล็อกอินเกษตรกร บันทึกเมล็ดถั่วเขียวในแปลงขึ้นทะเบียนใหม่ ส่งเข้าคิว ล็อกอินทีมส่งเสริม/ผู้ตรวจแยกกัน จนผู้จัดการอนุมัติครบสามลำดับ ตรวจ login ที่ viewport มือถือ 375 พิกเซลแล้วไม่มี horizontal overflow
 - `npm audit` ไม่พบ known vulnerability; `pip-audit` พบ advisory ใน cryptography 49 จึงอัปเดตเป็น 50.0.2 ตรวจซ้ำไม่พบ known vulnerability ใน runtime dependency ที่ล็อกไว้ รายการเวอร์ชันอยู่ `requirements.txt`; ข้อกำหนดตั้งต้นอยู่ `requirements.in`
 
 ## Static analysis
@@ -49,3 +49,12 @@ Bandit รอบตรวจพบ 9 findings ที่ต้องพิจา�
 เจ้าของต้องตั้งรหัสผ่านและ MFA ด้วยตัวเองก่อนจัดการบัญชีจริง ต้องกำหนดรายชื่อผู้รับผิดชอบ/พื้นที่และนำเข้าข้อมูลที่ตรวจสอบแล้ว ไม่มีการนำข้อมูลตัวอย่างเดิมมาอ้างว่าเป็นข้อมูลจริง
 
 ยังไม่ได้ทดสอบไมค์บนโทรศัพท์จริง, recovery drill ของ production, โหลดระยะยาว, audit ภายนอก, การสำรองอัตโนมัตินอกบริการ หรือ centralized alerting คิว/รายงานบางส่วนยังโหลดทั้งชุดใน scope ต้องเพิ่ม pagination/background export เมื่อข้อมูลโต ดูแผนและขั้นตอนใน [LIVE_OPERATIONS.md](LIVE_OPERATIONS.md)
+
+## การปล่อยเวอร์ชันจริง
+
+- Commit implementation: ae6f2d1; deployment dpl_BDETc9bQGNnkgA7StfCC8JaZicHn
+- Build บน Vercel ผ่านและเปลี่ยน alias pukmai-voice-ics.vercel.app ไป deployment นี้วันที่ 22 ต.ค. 2026
+- ตรวจ HTTP บนโดเมนหลัก 21 รายการผ่าน: config เป็น live, protected APIs ปฏิเสธ anonymous/role header/demo cookie, demo endpoints จริงทั้งสองปิด, CSRF ผิดปฏิเสธ, หน้าและ assets โหลดได้พร้อม CSP/HSTS/no-store ตามชนิด
+- UI production แสดงแบบฟอร์มล็อกอินจริง ไม่มี role picker; ตรวจจอ 375 พิกเซล ไม่มี horizontal overflow และไม่พบ console error ในการเปิดหน้า
+- ยังไม่ตั้งรหัสผ่านให้เจ้าของแทน เจ้าของต้องเปิด invitation ส่วนตัว ตั้งรหัสผ่านและ MFA แล้วเพิ่มข้อมูลจริง ไม่มีบัญชีทดสอบ/กิจกรรม QA ถูกนำเข้า production
+- ผล security/functional test ที่ใช้บัญชีครบทุกบทบาทเป็น PostgreSQL QA ไม่ใช่การอ้างว่าได้ทดสอบด้วยบัญชีเกษตรกรจริงบน production แล้ว

@@ -1,5 +1,8 @@
 # API และสิทธิ์
 
+> ระบบบัญชีจริงและการตั้งค่าใหม่: [LIVE_API.md](LIVE_API.md), [LIVE_OPERATIONS.md](LIVE_OPERATIONS.md) และ [SECURITY_REVIEW.md](SECURITY_REVIEW.md) ส่วนคำอธิบาย demo ด้านล่างใช้เมื่อ DEMO_MODE=true เท่านั้น
+
+
 เอกสาร schema ปัจจุบันเปิดที่ `/docs` (FastAPI OpenAPI) ทุก protected API ต้องมี cookie `pukmai_session` จาก server ไม่ใช้ user/role header เพื่อให้สิทธิ์
 
 ## Session สาธิต
