@@ -18,7 +18,7 @@ from backend import main
 from backend.domain import BKK
 from backend.security import fingerprint
 
-PASSWORD='A long private test passphrase 2026'
+PASSWORD='072938'
 HEADERS={'X-Pukmai-Request':'1'}
 
 
@@ -84,7 +84,9 @@ def activate(invitation):
 
 
 def test_live_starts_empty_and_anonymous_and_demo_sessions_have_no_access(live):
-    assert good(live.get('/api/auth/config'))['invitation_only']
+    config=good(live.get('/api/auth/config'))
+    assert config['invitation_only'] and config['password_numeric_only']
+    assert config['password_min_length']==config['password_max_length']==6
     with main.db() as c:
         assert main.ics.all(c,'user')==[]
         assert main.ics.all(c,'registry')==[]
@@ -100,7 +102,8 @@ def test_live_starts_empty_and_anonymous_and_demo_sessions_have_no_access(live):
 def test_activation_password_storage_secure_cookie_and_replay(live):
     invitation=main.ics.accounts.bootstrap('owner@example.test','เจ้าของระบบ')
     t=token(invitation)
-    assert live.post('/api/auth/activate',json={'token':t,'password':'short'}).status_code==422
+    for invalid in ('12345','1234567','12a456','๑๒๓๔๕๖','12345\n'):
+        assert live.post('/api/auth/activate',json={'token':t,'password':invalid}).status_code==422
     result=live.post('/api/auth/activate',json={'token':t,'password':PASSWORD})
     assert result.status_code==200
     cookie=result.headers['set-cookie']
@@ -181,11 +184,32 @@ def test_role_scope_disable_revocation_idle_expiry_and_no_self_escalation(live):
 
 
 def test_login_budget_shared_between_clients_and_does_not_enumerate(live):
-    for _ in range(8):
+    for _ in range(5):
         with new_client() as c:
             r=c.post('/api/auth/login',json={'email':'unknown@example.test','password':PASSWORD})
             assert r.status_code==401
-    assert live.post('/api/auth/login',json={'email':'unknown@example.test','password':PASSWORD}).status_code==429
+    blocked=live.post('/api/auth/login',json={'email':'UNKNOWN@example.test','password':PASSWORD})
+    assert blocked.status_code==429 and 0<int(blocked.headers['retry-after'])<=900
+
+
+def test_six_digit_change_preserves_leading_zero_revokes_sessions_and_accepts_legacy_login(live):
+    from backend.accounts import HASHER
+    bootstrap(live,mfa=False)
+    legacy='Existing private passphrase before PIN change'
+    with main.db() as c:c.execute('UPDATE auth_accounts SET password_hash=?',(HASHER.hash(legacy),))
+    good(live.post('/api/auth/logout',json={}))
+    good(live.post('/api/auth/login',json={'email':'owner@example.test','password':legacy}))
+    other=new_client()
+    good(other.post('/api/auth/login',json={'email':'owner@example.test','password':legacy}))
+    for invalid in ('12345','1234567','12345a','１２３４５６'):
+        assert live.post('/api/auth/change-password',json={'current_password':legacy,'password':invalid}).status_code==422
+    assert live.post('/api/auth/change-password',json={'current_password':'wrong','password':PASSWORD}).status_code==401
+    good(live.post('/api/auth/change-password',json={'current_password':legacy,'password':PASSWORD}))
+    assert other.get('/api/me').status_code==401
+    assert live.get('/api/me').status_code==200
+    good(live.post('/api/auth/logout',json={}))
+    assert live.post('/api/auth/login',json={'email':'owner@example.test','password':legacy}).status_code==401
+    good(live.post('/api/auth/login',json={'email':'owner@example.test','password':PASSWORD}))
 
 
 def test_live_evidence_quota_and_private_download(live,monkeypatch,tmp_path):

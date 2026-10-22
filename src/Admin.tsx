@@ -553,25 +553,29 @@ export function AccountSecurity({ user }: { user: User }) {
             />
           </label>
           <label>
-            รหัสผ่านใหม่ อย่างน้อย 15 ตัวอักษร
+            รหัสใหม่ ตัวเลข 6 หลัก
             <input
               type="password"
               autoComplete="new-password"
               required
-              minLength={15}
-              maxLength={128}
+              inputMode="numeric"
+              pattern="[0-9]{6}"
+              minLength={6}
+              maxLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
           </label>
           <label>
-            พิมพ์รหัสผ่านใหม่อีกครั้ง
+            พิมพ์รหัส 6 หลักอีกครั้ง
             <input
               type="password"
               autoComplete="new-password"
               required
-              minLength={15}
-              maxLength={128}
+              inputMode="numeric"
+              pattern="[0-9]{6}"
+              minLength={6}
+              maxLength={6}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
             />

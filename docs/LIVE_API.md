@@ -6,7 +6,7 @@ API ข้อมูลใช้ session cookie HttpOnly ที่ server กำ�
 
 | Method / path | หน้าที่ |
 |---|---|
-| GET /api/auth/config | public: demo_mode, invitation_only, password_min_length |
+| GET /api/auth/config | public: demo_mode, invitation_only, password_min_length/password_max_length=6, password_numeric_only |
 | POST /api/auth/login | email, password, code (เมื่อเปิด MFA) |
 | POST /api/auth/activate | token จาก fragment ของ invitation และ password ใหม่ |
 | GET /api/me | ผู้ใช้และ capability ของ session ปัจจุบัน |
@@ -14,6 +14,8 @@ API ข้อมูลใช้ session cookie HttpOnly ที่ server กำ�
 | POST /api/auth/change-password | current_password, password ใหม่; เพิกถอน session อื่น |
 | POST /api/auth/mfa/setup | ยืนยัน password ปัจจุบัน รับ QR/secret ชั่วคราว |
 | POST /api/auth/mfa/confirm | code; คืน recovery codes ครั้งเดียว |
+
+รหัสใหม่ต้องเป็น string ตัวเลข ASCII 6 หลัก เก็บ 0 นำหน้าได้ Login ยังยอมรับรหัสยาวเดิมเพื่อไม่ล็อกผู้ใช้เดิมออก; activation/change-password ปฏิเสธความยาวอื่น ตัวอักษร เลขไทย และเลข full-width
 
 Payload ใช้ Pydantic extra=forbid ห้ามเติม role/is_admin เพื่อยกระดับสิทธิ์ ลิงก์หมดอายุ/ใช้แล้วไม่ได้เปิดบัญชีซ้ำ และการตั้งรหัสผ่านใหม่ไม่ข้าม MFA เดิม รายละเอียดชื่อ field ที่ต้องการแน่นอนให้ดู StrictModel ใน backend/accounts.py
 

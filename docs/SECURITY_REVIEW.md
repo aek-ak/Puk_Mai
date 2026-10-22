@@ -3,7 +3,7 @@
 ## สิ่งที่เปลี่ยน
 
 - โหมดจริงไม่มี demo login/public signup เซิร์ฟเวอร์กำหนด role/พื้นที่/สมาชิกจากบัญชีที่เชิญไว้ ไม่รับ role จาก header หรือฟอร์มล็อกอิน
-- Argon2id: memory 19,456 KiB, iterations 2, parallelism 1; รหัสผ่านใหม่ 15–128 ตัวอักษร รองรับ paste/password manager ไม่มีการใส่ password hash ใน user entity หรือ audit
+- Argon2id: memory 19,456 KiB, iterations 2, parallelism 1; รหัสใหม่เป็นตัวเลข ASCII 6 หลักตามคำขอเจ้าของระบบ รองรับ paste/password manager ไม่มีการใส่ password hash ใน user entity หรือ audit
 - random session 256 บิต เก็บเฉพาะ SHA-256 ในฐาน cookie แบบ `__Host-`, Secure, HttpOnly, SameSite=Strict, Path=/ และไม่มี Domain ใน HTTPS
 - ลิงก์เปิดบัญชีใช้ fragment จึงไม่ส่ง token ไปใน URL request/referrer เก็บ hash ฝั่งฐาน หมดอายุ 72 ชั่วโมง และแลกใช้ได้ครั้งเดียว แม้มีคำขอพร้อมกัน
 - ผู้ดูแลบัญชีต้องเปิด TOTP MFA; secret เข้ารหัสด้วย Fernet key ฝั่ง server ป้องกัน OTP replay มี recovery codes ใช้ครั้งเดียว และไม่ให้การ reset password ข้าม MFA
@@ -58,3 +58,11 @@ Bandit รอบตรวจพบ 9 findings ที่ต้องพิจา�
 - UI production แสดงแบบฟอร์มล็อกอินจริง ไม่มี role picker; ตรวจจอ 375 พิกเซล ไม่มี horizontal overflow และไม่พบ console error ในการเปิดหน้า
 - ยังไม่ตั้งรหัสผ่านให้เจ้าของแทน เจ้าของต้องเปิด invitation ส่วนตัว ตั้งรหัสผ่านและ MFA แล้วเพิ่มข้อมูลจริง ไม่มีบัญชีทดสอบ/กิจกรรม QA ถูกนำเข้า production
 - ผล security/functional test ที่ใช้บัญชีครบทุกบทบาทเป็น PostgreSQL QA ไม่ใช่การอ้างว่าได้ทดสอบด้วยบัญชีเกษตรกรจริงบน production แล้ว
+
+## นโยบายรหัส 6 หลักตามคำขอเจ้าของระบบ
+
+รหัสใหม่ต้องเป็นตัวเลข 0–9 จำนวน 6 หลักทั้ง activation และเปลี่ยนรหัส ไม่มีการ truncate/แปลงเลข ทำให้เลขศูนย์นำหน้ายังคงอยู่ ฟอร์มรองรับแป้นตัวเลข paste และ password manager รหัสยาวที่ตั้งก่อนหน้านี้ยัง login ได้จนเจ้าของเปลี่ยนเอง
+
+รหัสตัวเลข 6 หลักมีความเป็นไปได้เพียงหนึ่งล้านแบบ จึงอ่อนกว่ารหัสยาวและต่ำกว่าแนวทางความยาวที่ [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) แนะนำ Rate limit หรือ Argon2id ไม่ทำให้เทียบเท่ารหัสที่มี entropy สูง โดยเฉพาะกรณีฐาน hash รั่ว ไม่ควรอ้างว่า PIN นี้ผ่านมาตรฐานรหัสผ่านแข็งแรง
+
+เพิ่มความเข้มของ account-wide budget เป็น 5 ครั้งต่ออีเมลต่อ 15 นาที ผ่านฐานร่วมทุก instance (รวมการลอง MFA) และยังมี IP budget 30 ครั้งต่อ 10 นาที MFA ของผู้ดูแล, encrypted seed, session cookies และสิทธิ์ตาม role ยังคงอยู่ ผู้ใช้งานทั่วไปควรเปิด MFA ได้ในบัญชีของฉัน

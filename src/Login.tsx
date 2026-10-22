@@ -113,7 +113,7 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
           <p>
             {activation
               ? "เปิดใช้งานบัญชีที่ผู้ดูแลเชิญไว้ ลิงก์นี้ใช้ได้ครั้งเดียว"
-              : "ใช้อีเมลและรหัสผ่านที่คุณตั้งไว้"}
+              : "ใช้อีเมลและรหัสตัวเลข 6 หลักที่คุณตั้งไว้"}
           </p>
           <form id="login-form" onSubmit={submit} aria-busy={busy}>
             {!activation && (
@@ -135,16 +135,18 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
               </label>
             )}
             <label htmlFor="login-password">
-              {activation ? "รหัสผ่านใหม่" : "รหัสผ่าน"}
+              {activation ? "รหัสใหม่ ตัวเลข 6 หลัก" : "รหัสเข้าสู่ระบบ"}
             </label>
             <div className="password-control">
               <input
                 id="login-password"
                 type={show ? "text" : "password"}
                 autoComplete={activation ? "new-password" : "current-password"}
+                inputMode="numeric"
                 required
-                minLength={activation ? 15 : 1}
-                maxLength={128}
+                minLength={activation ? 6 : 1}
+                maxLength={activation ? 6 : 128}
+                pattern={activation ? "[0-9]{6}" : undefined}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={busy}
@@ -163,17 +165,18 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
             {activation && (
               <>
                 <p className="field-help" id="password-help">
-                  อย่างน้อย 15 ตัวอักษร ใช้ประโยคที่จำได้
-                  และวางรหัสผ่านจากแอปจัดการรหัสผ่านได้
+                  ใช้ตัวเลข 0–9 ให้ครบ 6 หลัก สามารถวางรหัสจากแอปจัดการรหัสผ่านได้
                 </p>
                 <label htmlFor="login-confirm">
-                  พิมพ์รหัสผ่านใหม่อีกครั้ง
+                  พิมพ์รหัส 6 หลักอีกครั้ง
                   <input
                     id="login-confirm"
                     type={show ? "text" : "password"}
                     autoComplete="new-password"
-                    minLength={15}
-                    maxLength={128}
+                    inputMode="numeric"
+                    pattern="[0-9]{6}"
+                    minLength={6}
+                    maxLength={6}
                     required
                     value={confirmation}
                     onChange={(e) => setConfirmation(e.target.value)}

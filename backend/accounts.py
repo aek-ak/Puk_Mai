@@ -40,12 +40,12 @@ class Credentials(StrictModel):
 
 class Activation(StrictModel):
     token: str = Field(min_length=32,max_length=128)
-    password: str = Field(min_length=15,max_length=128)
+    password: str = Field(min_length=6,max_length=6,pattern=r'^[0-9]{6}$')
 
 
 class PasswordChange(StrictModel):
     current_password: str = Field(min_length=1,max_length=128)
-    password: str = Field(min_length=15,max_length=128)
+    password: str = Field(min_length=6,max_length=6,pattern=r'^[0-9]{6}$')
 
 
 class Invitation(StrictModel):
@@ -187,13 +187,13 @@ class Accounts:
 
         @router.get('/auth/config')
         def config():
-            return {'demo_mode':self.ics.demo_mode(),'password_min_length':15,'invitation_only':True}
+            return {'demo_mode':self.ics.demo_mode(),'password_min_length':6,'password_max_length':6,'password_numeric_only':True,'invitation_only':True}
 
         @router.post('/auth/login')
         def login(body:Credentials,request:Request,response:Response):
             if self.ics.demo_mode():fail(404,'ใช้ระบบบัญชีสาธิตสำหรับฐานสาธิตเท่านั้น')
             consume_budget(self.db,'login-ip:'+request_ip(request),30)
-            consume_budget(self.db,'login-email:'+body.email,8)
+            consume_budget(self.db,'login-email-pin:'+body.email,5,window=900)
             with self.db() as c:
                 row=c.execute('SELECT user_id,password_hash,active FROM auth_accounts WHERE email=?',(body.email,)).fetchone()
             valid=self.verify_password(row[1] if row else None,body.password)
