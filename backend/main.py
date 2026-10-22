@@ -22,6 +22,8 @@ from backend.grounding import normalized_name, spoken_input_name
 from backend.database import connect, PostgresConnection
 from backend.ics import ICS, ActivityInput, Command
 from backend.reports import report_router
+from backend.security import SecurityBoundary, live_mode, consume_budget
+from backend.setup import setup_router
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / '.env')
@@ -40,11 +42,14 @@ def db():
 ics = ICS(db)
 
 def init_db():
+    if os.getenv('VERCEL') and live_mode():
+        if os.getenv('SESSION_SECURE')!='true' or not os.getenv('APP_ORIGIN','').startswith('https://') or not os.getenv('ACCOUNT_ENCRYPTION_KEY'):
+            raise RuntimeError('Configure secure cookies, HTTPS APP_ORIGIN and ACCOUNT_ENCRYPTION_KEY before live deployment')
     with db() as c:
         if isinstance(c, PostgresConnection):
             def initialized():
                 return (c.execute("SELECT to_regclass('pukmai_schema')").fetchone()[0] is not None
-                        and c.execute('SELECT 1 FROM pukmai_schema WHERE version=1').fetchone() is not None)
+                        and c.execute('SELECT 1 FROM pukmai_schema WHERE version=3').fetchone() is not None)
             if initialized():
                 return
             c.execute('BEGIN IMMEDIATE')
@@ -53,12 +58,14 @@ def init_db():
         c.execute('CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT NOT NULL)')
         c.execute('CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT NOT NULL)')
         c.execute('CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, draft_id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL)')
+        c.execute('CREATE INDEX IF NOT EXISTS receipts_created ON receipts(created_at)')
+        c.execute('CREATE INDEX IF NOT EXISTS drafts_created ON drafts(created_at)')
         if isinstance(c, PostgresConnection):
             c.execute('CREATE TABLE IF NOT EXISTS ics_evidence_content (id TEXT PRIMARY KEY, content BYTEA NOT NULL)')
         ics.initialize(c)
         if isinstance(c, PostgresConnection):
             c.execute('CREATE TABLE IF NOT EXISTS pukmai_schema (version INTEGER PRIMARY KEY)')
-            c.execute('INSERT INTO pukmai_schema VALUES (1) ON CONFLICT DO NOTHING')
+            c.execute('INSERT INTO pukmai_schema VALUES (3) ON CONFLICT DO NOTHING')
 
 def store(table, payload):
     ident = str(uuid.uuid4())
@@ -83,8 +90,13 @@ async def lifespan(app):
     init_db()
     yield
 
-app = FastAPI(title='ผักไหมบันทึก', lifespan=lifespan)
+app = FastAPI(title='ผักไหมบันทึก', lifespan=lifespan,
+              docs_url='/docs' if ics.demo_mode() else None,
+              redoc_url=None,openapi_url='/openapi.json' if ics.demo_mode() else None)
+app.add_middleware(SecurityBoundary)
 app.include_router(ics.router())
+app.include_router(ics.accounts.router())
+app.include_router(setup_router(ics))
 app.include_router(report_router(ics))
 
 def owned_payload(table, ident, user):
@@ -121,7 +133,7 @@ def bootstrap(user=Depends(ics.current_user)):
     return {'member': {'id':user.get('member_id'), 'name':user['name']}, 'user':user, 'plots':plots, 'inputs':[e['name'] for e in entries if e['category'] in ('fertilizer','ferment','other') and e['status']=='approved'], 'crops':CROPS, 'destinations':[e['name'] for e in entries if e['category']=='receiving_point' and e['status']=='approved'], 'activities': ACTIVITIES, 'units': UNITS, 'today': today.isoformat(), 'yesterday': (today-timedelta(days=1)).isoformat(), 'timezone':'Asia/Bangkok','demo':ics.demo_mode()}
 
 @app.get('/api/health')
-async def health():
+async def health(user=Depends(ics.current_user)):
     if os.getenv('ASR_PROVIDER','local')=='hosted':
         return {'asr':{**hosted_asr_state,'status':hosted_asr_state['status'] if os.getenv('TYPHOON_API_KEY') else 'unconfigured','runtime':hosted_asr_monitor.snapshot()},'text':{**text_state,'runtime':text_monitor.snapshot()}}
     try:
@@ -138,6 +150,7 @@ async def health():
 
 @app.post('/api/transcribe')
 async def transcribe(file: UploadFile = File(...), user=Depends(ics.current_user)):
+    if live_mode(): await asyncio.to_thread(consume_budget,db,'asr:'+user['id'],30)
     ics.role(user, 'farmer', 'extension', 'technical')
     data = await read_upload(file)
     # Validate actual bytes, not extension/MIME alone; forward normalized audio only.
@@ -207,6 +220,7 @@ async def text_completion(messages, max_tokens=1200):
 
 @app.post('/api/check-text')
 async def check_text(user=Depends(ics.current_user)):
+    if live_mode(): await asyncio.to_thread(consume_budget,db,'check-text:'+user['id'],10)
     ics.role(user, 'farmer','extension','technical','manager')
     _, ms = await text_completion([{'role': 'user', 'content': 'ตอบเพียงคำว่า พร้อม'}], 16)
     return {**text_state, 'processing_ms': ms}
@@ -274,6 +288,7 @@ def manual(req: DraftRequest,user=Depends(ics.current_user)):
 
 @app.post('/api/drafts')
 async def extract(req: DraftRequest,user=Depends(ics.current_user)):
+    if live_mode(): await asyncio.to_thread(consume_budget,db,'text:'+user['id'],120)
     plot, cycle = ai_context(req,user)
     source = source_for(req,user)
     if not source['text'].strip():
@@ -360,5 +375,8 @@ if (ROOT / 'dist').exists():
     @app.get('/amendments')
     @app.get('/settings')
     @app.get('/notifications')
+    @app.get('/login')
+    @app.get('/setup')
+    @app.get('/account')
     def index():
         return FileResponse(ROOT / 'dist' / 'index.html')

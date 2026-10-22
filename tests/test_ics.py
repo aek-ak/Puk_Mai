@@ -48,8 +48,8 @@ def test_demo_roles_auth_scope_and_production_gate(client,monkeypatch):
     login(client,'auditor-1');assert create(client).status_code==403
     login(client,'technical-1');assert create(client).status_code==403
     monkeypatch.setenv('DEMO_MODE','false')
-    assert client.post('/api/auth/demo-login',json={'user_id':'manager-1'}).status_code==404
-    assert client.get('/api/activities').status_code==503
+    assert client.post('/api/auth/demo-login',json={'user_id':'manager-1'},headers={'X-Pukmai-Request':'1'}).status_code==404
+    assert client.get('/api/activities').status_code==401
 
 
 def test_care_kind_filters_registry_and_is_validated_and_preserved(client):

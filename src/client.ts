@@ -14,7 +14,10 @@ export async function api<T = any>(
   if (body instanceof FormData) {
     for (const value of body.values()) {
       if (value instanceof Blob && value.size > 4 * 1024 * 1024)
-        throw new ApiError("ไฟล์ต้องไม่เกิน 4 MB กรุณาเลือกไฟล์ขนาดเล็กลง", 413);
+        throw new ApiError(
+          "ไฟล์ต้องไม่เกิน 4 MB กรุณาเลือกไฟล์ขนาดเล็กลง",
+          413,
+        );
     }
   }
   let response: Response;
@@ -22,10 +25,12 @@ export async function api<T = any>(
     response = await fetch("/api" + path, {
       method: body === undefined ? "GET" : "POST",
       credentials: "same-origin",
-      headers:
-        body === undefined || body instanceof FormData
+      headers: {
+        "X-Pukmai-Request": "1",
+        ...(body === undefined || body instanceof FormData
           ? {}
-          : { "Content-Type": "application/json" },
+          : { "Content-Type": "application/json" }),
+      },
       body:
         body instanceof FormData
           ? body
@@ -132,7 +137,12 @@ const roleViews: Record<string, string[]> = {
   ],
   technical: ["dev"],
 };
-export function viewForRole(role: string, requested: string) {
+export function viewForRole(role: string, requested: string, isAdmin = false) {
+  if (
+    requested === "account" ||
+    (requested === "setup" && (isAdmin || role === "manager"))
+  )
+    return requested;
   return roleViews[role]?.includes(requested)
     ? requested
     : role === "farmer"
@@ -175,6 +185,8 @@ export type User = Entity & {
   role: string;
   member_id: string | null;
   areas: string[];
+  is_admin?: boolean;
+  mfa_enabled?: boolean;
 };
 export type Workspace = {
   user: User;
@@ -185,4 +197,5 @@ export type Workspace = {
   today: string;
   settings: Entity;
   demo_mode: boolean;
+  areas: Entity[];
 };

@@ -34,3 +34,13 @@ export async function removeLocal(key: string) {
     tx.onerror = () => reject(tx.error);
   });
 }
+
+export async function clearPrivateLocal() {
+  const db = await database;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("state", "readwrite");
+    tx.objectStore("state").clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}

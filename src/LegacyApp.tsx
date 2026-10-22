@@ -33,11 +33,6 @@ import {
   MemoryStick,
   Server,
 } from "lucide-react";
-import "@fontsource/noto-sans-thai/400.css";
-import "@fontsource/noto-sans-thai/500.css";
-import "@fontsource/noto-sans-thai/600.css";
-import "@fontsource/noto-sans-thai/700.css";
-import "./styles.css";
 
 type Activity = "plant" | "input" | "harvest" | "deliver";
 type Context = { plot_id: string; activity: Activity; activity_date: string };
@@ -324,10 +319,12 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   try {
     const response = await fetch("/api" + path, {
       method: body === undefined ? "GET" : "POST",
-      headers:
-        body instanceof FormData || body === undefined
+      headers: {
+        "X-Pukmai-Request": "1",
+        ...(body instanceof FormData || body === undefined
           ? {}
-          : { "Content-Type": "application/json" },
+          : { "Content-Type": "application/json" }),
+      },
       body:
         body instanceof FormData
           ? body

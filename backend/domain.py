@@ -40,7 +40,7 @@ class Context(StrictModel):
     @classmethod
     def valid_plot(cls, v):
         import re
-        if not re.fullmatch(r'plot-\d{2}', v):
+        if not re.fullmatch(r'plot-[A-Za-z0-9-]{2,80}', v):
             raise ValueError('ไม่พบแปลงนี้')
         return v
 

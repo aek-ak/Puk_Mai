@@ -1,7 +1,7 @@
 // Cache only the app shell and hashed public assets. Private API responses are
 // never cached; the signed-in user's draft/choices live in their IndexedDB keys.
-const SHELL = 'pukmai-shell-v3';
-const APP_PATHS=new Set(['/','/record','/history','/dev','/demo','/staff','/favorites','/corrections','/tasks','/members','/requests','/inspections','/receiving','/reports','/registry','/amendments','/settings','/notifications']);
+const SHELL = 'pukmai-shell-v4';
+const APP_PATHS=new Set(['/','/record','/history','/dev','/demo','/staff','/favorites','/corrections','/tasks','/members','/requests','/inspections','/receiving','/reports','/registry','/amendments','/settings','/notifications','/login','/setup','/account']);
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(SHELL);
@@ -12,7 +12,7 @@ self.addEventListener('install', (event) => {
     await cache.addAll(assets);
     for (const path of assets.filter((p) => p.endsWith('.css'))) {
       const css = await (await cache.match(path)).text();
-      const fonts = [...css.matchAll(/url\((?:"|')?([^)'"\s]+)(?:"|')?\)/g)].map((m) => new URL(m[1], new URL(path, location.origin)).href).filter((p) => p.startsWith(location.origin + '/assets/'));
+      const fonts = [...css.matchAll(/url\((?:"|')?([^)'"\s]+)(?:"|')?\)/g)].map((m) => new URL(m[1], new URL(path, location.origin)).href).filter((p) => p.startsWith(location.origin + '/assets/') && p.endsWith('.woff2'));
       await cache.addAll([...new Set(fonts)]);
     }
   })());

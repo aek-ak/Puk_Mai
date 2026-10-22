@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   Sprout,
   Home,
@@ -28,12 +28,26 @@ import {
   Entity,
   viewForRole,
 } from "./client";
-import { loadLocal, saveLocal } from "./offline";
-import Farmer from "./Farmer";
-import Staff from "./Staff";
-import WorkDetail from "./WorkDetail";
-import LegacyApp from "./LegacyApp";
+import { clearPrivateLocal, loadLocal } from "./offline";
+import Login from "./Login";
+const Farmer = lazy(() => import("./Farmer"));
+const Staff = lazy(() => import("./Staff"));
+const WorkDetail = lazy(() => import("./WorkDetail"));
+const LegacyApp = lazy(() => import("./LegacyApp"));
+const SystemStatus = lazy(() => import("./SystemStatus"));
+const Admin = lazy(() => import("./Admin"));
+const AccountSecurity = lazy(() =>
+  import("./Admin").then((m) => ({ default: m.AccountSecurity })),
+);
+import "./styles.css";
 import "./ics.css";
+import "@fontsource/noto-sans-thai/thai-400.css";
+import "@fontsource/noto-sans-thai/thai-500.css";
+import "@fontsource/noto-sans-thai/thai-600.css";
+import "@fontsource/noto-sans-thai/latin-400.css";
+import "@fontsource/noto-sans-thai/latin-500.css";
+import "@fontsource/noto-sans-thai/latin-600.css";
+import "./auth.css";
 
 const demoRoles = [
   { id: "farmer", icon: Sprout, description: "บันทึกกิจกรรมและดูงานของตัวเอง" },
@@ -210,78 +224,109 @@ export default function App() {
     [notifications, setNotifications] = useState<Entity[]>([]),
     [selected, setSelected] = useState<Entity | null>(null),
     [message, setMessage] = useState("");
+  const [demoMode, setDemoMode] = useState(false);
+  const [activationPending] = useState(location.hash.startsWith("#activate="));
+  const refreshBusy = useRef(false);
   const refresh = async (u = user) => {
-    if (!u) return;
+    if (!u || refreshBusy.current) return;
+    refreshBusy.current = true;
     try {
       const [w, n] = await Promise.all([
         api<Workspace>("/workspace"),
         api<Entity[]>("/notifications"),
       ]);
-      setWorkspace(w);
+      setWorkspace((old) =>
+        JSON.stringify(old) === JSON.stringify(w) ? old : w,
+      );
       setNotifications(n);
-      await saveLocal("workspace:" + u.id, w);
-      await saveLocal("last-user", u);
+      setDemoMode(w.demo_mode);
+      setUser(w.user);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         setUser(null);
         setWorkspace(null);
-      } else {
-        const cached = await loadLocal<Workspace>("workspace:" + u.id);
-        if (cached) {
-          setWorkspace(cached);
-          setMessage(
-            "ออฟไลน์ · แสดงข้อมูลที่เก็บไว้ล่าสุด ต้องตรวจสถานะจริงเมื่อส่งงาน",
-          );
-        }
-      }
+      } else setMessage((e as Error).message);
+    } finally {
+      refreshBusy.current = false;
     }
   };
   useEffect(() => {
-    api("/me")
-      .then(async (r) => {
+    const start = async () => {
+      try {
+        const config = await api("/auth/config");
+        setDemoMode(config.demo_mode);
+        const r = await api("/me");
         setUser(r.user);
         await refresh(r.user);
         if (!["farmer", "technical"].includes(r.user.role) && view === "home")
           setView("tasks");
-      })
-      .catch(async () => {
-        if (!navigator.onLine) {
-          const old = await loadLocal<User>("last-user");
-          if (old) {
-            setUser(old);
-            const w = await loadLocal<Workspace>("workspace:" + old.id);
-            if (w) setWorkspace(w);
-          }
-        }
-      })
-      .finally(() => setLoading(false));
+      } catch {
+      } finally {
+        setLoading(false);
+      }
+    };
+    void start();
+  }, []);
+  useEffect(() => {
+    try {
+      if (!("BroadcastChannel" in window)) return;
+      const channel = new BroadcastChannel("pukmai-auth");
+      channel.onmessage = () => location.reload();
+      return () => channel.close();
+    } catch {
+      return;
+    }
   }, []);
   useEffect(() => {
     if (!user) return;
-    const timer = setInterval(() => void refresh(), 15000);
-    return () => clearInterval(timer);
+    const update = () => {
+      if (document.visibilityState === "visible" && navigator.onLine)
+        void refresh();
+    };
+    const timer = setInterval(update, 60000);
+    window.addEventListener("focus", update);
+    window.addEventListener("online", update);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", update);
+      window.removeEventListener("online", update);
+    };
   }, [user?.id]);
   useEffect(() => {
     if (!user) return;
-    const next = viewForRole(user.role, view);
+    const next = viewForRole(user.role, view, user.is_admin);
     if (next !== view) {
       setView(next);
       history.replaceState({}, "", next === "home" ? "/" : "/" + next);
     }
   }, [user?.role, view]);
-  const login = async (u: User) => {
-    setUser(u);
-    setSwitching(false);
-    setLoading(true);
-    await refresh(u);
-    setView(
-      u.role === "farmer" ? "home" : u.role === "technical" ? "dev" : "tasks",
-    );
-    history.replaceState({}, "", "/");
-    setLoading(false);
+  const announceIdentityChange = () => {
+    try {
+      if (!("BroadcastChannel" in window)) return;
+      const channel = new BroadcastChannel("pukmai-auth");
+      channel.postMessage("identity-changed");
+      channel.close();
+    } catch {
+      /* Optional cross-tab signal must never block authentication. */
+    }
+  };
+  const login = (u: User) => {
+    announceIdentityChange();
+    const destination =
+      u.is_admin && !u.mfa_enabled
+        ? "/account"
+        : u.role === "farmer"
+          ? "/"
+          : u.role === "technical"
+            ? "/dev"
+            : "/tasks";
+    // Start a fresh document after identity changes so old forms cannot survive.
+    location.replace(destination);
   };
   const navigate = (requested: string) => {
-    const v = user ? viewForRole(user.role, requested) : requested;
+    const v = user
+      ? viewForRole(user.role, requested, user.is_admin)
+      : requested;
     setSelected(null);
     setView(v);
     history.replaceState(
@@ -291,6 +336,31 @@ export default function App() {
     );
     void refresh();
   };
+  const logout = async () => {
+    try {
+      const draft = user ? await loadLocal<any>("draft:" + user.id) : null;
+      const queue = user ? await loadLocal<any[]>("outbox:" + user.id) : null;
+      if (
+        (queue?.length || draft?.fields?.item || draft?.blob) &&
+        !window.confirm(
+          "ยังมีร่างหรือรายการรอส่งในเครื่อง ออกจากระบบจะล้างข้อมูลเหล่านี้ ต้องการออกจากระบบหรือไม่?",
+        )
+      )
+        return;
+      await api("/auth/logout", {});
+      setUser(null);
+      setWorkspace(null);
+      announceIdentityChange();
+      history.replaceState({}, "", "/login");
+      try {
+        await clearPrivateLocal();
+      } finally {
+        location.replace("/login");
+      }
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  };
   if (loading)
     return (
       <div className="initial-loading">
@@ -298,13 +368,18 @@ export default function App() {
         <p>กำลังเปิดพื้นที่ทำงาน…</p>
       </div>
     );
-  if (!user || switching) return <DemoLogin onLogin={(u) => void login(u)} />;
+  if (activationPending || !user || (switching && demoMode))
+    return demoMode && !activationPending ? (
+      <DemoLogin onLogin={(u) => void login(u)} />
+    ) : (
+      <Login onLogin={(u) => void login(u)} />
+    );
   if (!workspace)
     return (
       <section className="panel">
         <p>ยังเปิดข้อมูลพื้นที่ทำงานไม่ได้</p>
         <button onClick={() => void refresh()}>ลองอีกครั้ง</button>
-        <button onClick={() => setSwitching(true)}>เลือกบัญชีใหม่</button>
+        <button onClick={() => void logout()}>ออกจากระบบ</button>
       </section>
     );
   const farm = user.role === "farmer",
@@ -329,7 +404,8 @@ export default function App() {
       ? ([
           ["registry", "ทะเบียนกลาง", Leaf],
           ["amendments", "คำขอแก้ไข", RotateCcw],
-          ["settings", "เกณฑ์สาธิต", Settings],
+          ["settings", "เกณฑ์ตรวจ", Settings],
+          ["setup", "ตั้งค่าข้อมูล", Users],
         ] as [string, string, any][])
       : []),
   ];
@@ -338,219 +414,258 @@ export default function App() {
     : farm
       ? farmerMenu
       : staffMenu;
-  const allowedView = viewForRole(user.role, view);
+  const allowedView = viewForRole(user.role, view, user.is_admin);
   return (
-    <div className="ics-shell">
-      <div className="demo-mode-bar">
-        <span>
-          <FlaskConical size={15} />
-          โหมดสาธิต · {roleNames[user.role]} · {user.name}
-        </span>
-        <button
-          onClick={() => {
-            setSwitching(true);
-            history.replaceState({}, "", "/demo");
-          }}
-        >
-          สลับบัญชีสาธิต
-        </button>
-      </div>
-      {allowedView === "dev" ? (
-        <>
-          <div className="dev-return">
+    <Suspense
+      fallback={
+        <div className="initial-loading" role="status">
+          กำลังเปิดหน้างาน…
+        </div>
+      }
+    >
+      <div className="ics-shell">
+        <a className="skip-link" href="#workspace-main">
+          ข้ามไปเนื้อหาหลัก
+        </a>
+        {demoMode ? (
+          <div className="demo-mode-bar">
+            <span>
+              <FlaskConical size={15} />
+              โหมดสาธิต · {roleNames[user.role]} · {user.name}
+            </span>
             <button
-              className="text-button"
-              onClick={() =>
-                technical
-                  ? setSwitching(true)
-                  : navigate(farm ? "home" : "tasks")
-              }
+              onClick={() => {
+                setSwitching(true);
+                history.replaceState({}, "", "/demo");
+              }}
             >
-              <ArrowLeft size={18} />
-              กลับพื้นที่ทำงาน
+              สลับบัญชีสาธิต
             </button>
           </div>
-          <LegacyApp />
-        </>
-      ) : (
-        <>
-          <header className="site-header">
-            <div className="header-inner">
-              <button
-                className="brand"
-                onClick={() => navigate(farm ? "home" : "tasks")}
-              >
-                <span className="brand-mark">
-                  <Sprout size={28} />
-                </span>
-                <span>
-                  ผักไหม<span className="brand-light">บันทึก</span>
-                  <small>{farm ? "สมุดของคนปลูก" : "พื้นที่ทำงาน ICS"}</small>
-                </span>
+        ) : (
+          <div className="live-account-bar">
+            <span>
+              <ShieldCheck size={18} aria-hidden="true" />
+              {user.name} · {roleNames[user.role]}
+            </span>
+            <div>
+              <button onClick={() => navigate("account")}>บัญชีของฉัน</button>
+              <button onClick={() => void logout()}>
+                <LogOut size={18} aria-hidden="true" />
+                ออกจากระบบ
               </button>
-              <div className="user-tools">
-                {!farm && (
-                  <button
-                    className="secondary notifications-button"
-                    onClick={() => navigate("notifications")}
-                  >
-                    <Bell size={19} />
-                    แจ้งเตือน{" "}
-                    {notifications.filter((n) => !n.read).length > 0 && (
-                      <span className="notification-count">
-                        {notifications.filter((n) => !n.read).length}
-                      </span>
-                    )}
-                  </button>
-                )}
-                <span className="user-caption">
-                  {user.name}
-                  <small>{roleNames[user.role]}</small>
-                </span>
-              </div>
             </div>
-          </header>
-          <div
-            className={
-              "ics-layout " + (farm ? "farmer-layout" : "officer-layout")
-            }
-          >
-            <nav className="ics-nav" aria-label="เมนูงาน">
-              {menu
-                .filter(([id]) => !farm || ["home", "history"].includes(id))
-                .map(([id, label, Icon]) => (
-                  <button
-                    className={allowedView === id ? "active" : ""}
-                    key={id}
-                    onClick={() => navigate(id)}
-                  >
-                    <Icon size={20} />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              {farm && (
-                <details className="nav-more">
-                  <summary>เมนูอื่น</summary>
-                  {farmerMenu
-                    .filter(([id]) => !["home", "history"].includes(id))
-                    .map(([id, label, Icon]) => (
-                      <button
-                        key={id}
-                        className={allowedView === id ? "active" : ""}
-                        onClick={(e) => {
-                          navigate(id);
-                          e.currentTarget
-                            .closest("details")
-                            ?.removeAttribute("open");
-                        }}
-                      >
-                        <Icon size={22} />
-                        {label}
-                      </button>
-                    ))}
-                  <button onClick={() => navigate("notifications")}>
-                    <Bell size={22} /> แจ้งเตือน{" "}
-                    {notifications.filter((n) => !n.read).length || ""}
-                  </button>
-                </details>
-              )}
-            </nav>
-            <main className="ics-main">
-              {message && <div className="notice">{message}</div>}
-              {allowedView === "notifications" ? (
-                <>
-                  <div className="intro">
-                    <h1>กล่องแจ้งเตือน</h1>
-                    <Bell size={35} />
-                  </div>
-                  {selected ? (
-                    <WorkDetail
-                      workspace={workspace}
-                      item={selected}
-                      kind={selected.kind}
-                      onBack={() => setSelected(null)}
-                      onChange={(r) =>
-                        setSelected({ ...r, kind: selected.kind })
-                      }
-                    />
-                  ) : (
-                    <div className="history-list">
-                      {notifications.map((n) => (
+          </div>
+        )}
+        {allowedView === "dev" ? (
+          <>
+            {(demoMode || !technical) && (
+              <div className="dev-return">
+                <button
+                  className="text-button"
+                  onClick={() =>
+                    technical
+                      ? setSwitching(true)
+                      : navigate(farm ? "home" : "tasks")
+                  }
+                >
+                  <ArrowLeft size={18} />
+                  กลับพื้นที่ทำงาน
+                </button>
+              </div>
+            )}
+            {demoMode ? <LegacyApp /> : <SystemStatus />}
+          </>
+        ) : (
+          <>
+            <header className="site-header">
+              <div className="header-inner">
+                <button
+                  className="brand"
+                  onClick={() => navigate(farm ? "home" : "tasks")}
+                >
+                  <span className="brand-mark">
+                    <Sprout size={28} />
+                  </span>
+                  <span>
+                    ผักไหม<span className="brand-light">บันทึก</span>
+                    <small>{farm ? "สมุดของคนปลูก" : "พื้นที่ทำงาน ICS"}</small>
+                  </span>
+                </button>
+                <div className="user-tools">
+                  {!farm && (
+                    <button
+                      className="secondary notifications-button"
+                      onClick={() => navigate("notifications")}
+                    >
+                      <Bell size={19} />
+                      แจ้งเตือน{" "}
+                      {notifications.filter((n) => !n.read).length > 0 && (
+                        <span className="notification-count">
+                          {notifications.filter((n) => !n.read).length}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  <span className="user-caption">
+                    {user.name}
+                    <small>{roleNames[user.role]}</small>
+                  </span>
+                </div>
+              </div>
+            </header>
+            <div
+              className={
+                "ics-layout " + (farm ? "farmer-layout" : "officer-layout")
+              }
+            >
+              <nav className="ics-nav" aria-label="เมนูงาน">
+                {menu
+                  .filter(([id]) => !farm || ["home", "history"].includes(id))
+                  .map(([id, label, Icon]) => (
+                    <button
+                      className={allowedView === id ? "active" : ""}
+                      key={id}
+                      onClick={() => navigate(id)}
+                    >
+                      <Icon size={20} />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                {farm && (
+                  <details className="nav-more">
+                    <summary>เมนูอื่น</summary>
+                    {farmerMenu
+                      .filter(([id]) => !["home", "history"].includes(id))
+                      .map(([id, label, Icon]) => (
                         <button
-                          key={n.id}
-                          className="staff-work-card"
-                          onClick={async () => {
-                            await api("/notifications/" + n.id + "/read", {});
-                            await refresh();
-                            if (n.kind === "activity") {
-                              const a = (
-                                await api<Entity[]>("/activities")
-                              ).find((a) => a.id === n.entity_id);
-                              if (a) setSelected({ ...a, kind: "activity" });
-                            } else {
-                              const work = await api<Entity[]>(
-                                "/work/" + n.kind,
-                              );
-                              const item = work.find(
-                                (a) => a.id === n.entity_id,
-                              );
-                              if (item) setSelected({ ...item, kind: n.kind });
-                            }
+                          key={id}
+                          className={allowedView === id ? "active" : ""}
+                          onClick={(e) => {
+                            navigate(id);
+                            e.currentTarget
+                              .closest("details")
+                              ?.removeAttribute("open");
                           }}
                         >
-                          <Bell size={23} />
-                          <div>
-                            <strong>{n.message}</strong>
-                            <p>
-                              {new Date(n.created_at).toLocaleString("th-TH", {
-                                timeZone: "Asia/Bangkok",
-                              })}
-                            </p>
-                          </div>
-                          {!n.read && <span className="status-pill">ใหม่</span>}
+                          <Icon size={22} />
+                          {label}
                         </button>
                       ))}
-                      {!notifications.length && (
-                        <section className="panel empty-state">
-                          ยังไม่มีการแจ้งเตือน
-                        </section>
-                      )}
+                    <button onClick={() => navigate("notifications")}>
+                      <Bell size={22} /> แจ้งเตือน{" "}
+                      {notifications.filter((n) => !n.read).length || ""}
+                    </button>
+                  </details>
+                )}
+              </nav>
+              <main className="ics-main" id="workspace-main">
+                {message && <div className="notice">{message}</div>}
+                {allowedView === "setup" ? (
+                  <Admin workspace={workspace} refresh={() => void refresh()} />
+                ) : allowedView === "account" ? (
+                  <AccountSecurity user={user} />
+                ) : allowedView === "notifications" ? (
+                  <>
+                    <div className="intro">
+                      <h1>กล่องแจ้งเตือน</h1>
+                      <Bell size={35} />
                     </div>
-                  )}
-                </>
-              ) : farm || allowedView === "record" ? (
-                <Farmer
-                  key={user.id}
-                  workspace={workspace}
-                  view={allowedView}
-                  navigate={navigate}
-                  refresh={() => void refresh()}
-                />
-              ) : (
-                <Staff
-                  key={user.id}
-                  workspace={workspace}
-                  view={allowedView}
-                  navigate={navigate}
-                  refresh={() => void refresh()}
-                />
+                    {selected ? (
+                      <WorkDetail
+                        workspace={workspace}
+                        item={selected}
+                        kind={selected.kind}
+                        onBack={() => setSelected(null)}
+                        onChange={(r) =>
+                          setSelected({ ...r, kind: selected.kind })
+                        }
+                      />
+                    ) : (
+                      <div className="history-list">
+                        {notifications.map((n) => (
+                          <button
+                            key={n.id}
+                            className="staff-work-card"
+                            onClick={async () => {
+                              await api("/notifications/" + n.id + "/read", {});
+                              await refresh();
+                              if (n.kind === "activity") {
+                                const a = (
+                                  await api<Entity[]>("/activities")
+                                ).find((a) => a.id === n.entity_id);
+                                if (a) setSelected({ ...a, kind: "activity" });
+                              } else {
+                                const work = await api<Entity[]>(
+                                  "/work/" + n.kind,
+                                );
+                                const item = work.find(
+                                  (a) => a.id === n.entity_id,
+                                );
+                                if (item)
+                                  setSelected({ ...item, kind: n.kind });
+                              }
+                            }}
+                          >
+                            <Bell size={23} />
+                            <div>
+                              <strong>{n.message}</strong>
+                              <p>
+                                {new Date(n.created_at).toLocaleString(
+                                  "th-TH",
+                                  {
+                                    timeZone: "Asia/Bangkok",
+                                  },
+                                )}
+                              </p>
+                            </div>
+                            {!n.read && (
+                              <span className="status-pill">ใหม่</span>
+                            )}
+                          </button>
+                        ))}
+                        {!notifications.length && (
+                          <section className="panel empty-state">
+                            ยังไม่มีการแจ้งเตือน
+                          </section>
+                        )}
+                      </div>
+                    )}
+                  </>
+                ) : farm || allowedView === "record" ? (
+                  <Farmer
+                    key={user.id}
+                    workspace={workspace}
+                    view={allowedView}
+                    navigate={navigate}
+                    refresh={() => void refresh()}
+                  />
+                ) : (
+                  <Staff
+                    key={user.id}
+                    workspace={workspace}
+                    view={allowedView}
+                    navigate={navigate}
+                    refresh={() => void refresh()}
+                  />
+                )}
+              </main>
+            </div>
+            <footer>
+              <span>
+                <Sprout size={17} />
+                ผักไหมบันทึก · เชื่อมงานจากแปลงถึงล็อต
+              </span>
+              {viewForRole(user.role, "dev") === "dev" && (
+                <button className="text-button" onClick={() => navigate("dev")}>
+                  <FlaskConical size={16} />
+                  ห้องทดลองเสียง
+                </button>
               )}
-            </main>
-          </div>
-          <footer>
-            <span>
-              <Sprout size={17} />
-              ผักไหมบันทึก · เชื่อมงานจากแปลงถึงล็อต
-            </span>
-            {viewForRole(user.role, "dev") === "dev" && (
-              <button className="text-button" onClick={() => navigate("dev")}>
-                <FlaskConical size={16} />
-                ห้องทดลองเสียง
-              </button>
-            )}
-          </footer>
-        </>
-      )}
-    </div>
+            </footer>
+          </>
+        )}
+      </div>
+    </Suspense>
   );
 }

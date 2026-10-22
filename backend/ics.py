@@ -16,6 +16,7 @@ from pydantic import Field, field_validator
 from backend.demo import demo_data, ROLE_NAMES, STATUS_NAMES
 from backend.domain import BKK, Context, Fields, StrictModel, missing_fields, input_categories
 from backend.database import PostgresConnection
+from backend.security import request_cache, request_context, consume_budget
 
 def now(): return datetime.now(BKK).isoformat()
 def uid(): return str(uuid.uuid4())
@@ -106,6 +107,8 @@ class ICS:
     def __init__(self, connection_factory):
         self.db=connection_factory
         self.proposal_getter=None
+        from backend.accounts import Accounts
+        self.accounts=Accounts(self)
 
     @contextmanager
     def transaction(self):
@@ -129,23 +132,66 @@ class ICS:
         CREATE TABLE IF NOT EXISTS ics_favorites (user_id TEXT NOT NULL,registry_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(user_id,registry_id));
         CREATE TABLE IF NOT EXISTS ics_allocations (lot_id TEXT NOT NULL,bag_id TEXT NOT NULL,weight_g INTEGER NOT NULL CHECK(weight_g>0),PRIMARY KEY(lot_id,bag_id));
         CREATE TABLE IF NOT EXISTS ics_bag_codes (code TEXT PRIMARY KEY,bag_id TEXT NOT NULL UNIQUE);
+        CREATE INDEX IF NOT EXISTS ics_allocation_bag ON ics_allocations(bag_id);
+        CREATE INDEX IF NOT EXISTS ics_audit_entity ON ics_audit(kind,entity_id,created_at,id);
+        CREATE INDEX IF NOT EXISTS ics_kind_updated ON ics_entities(kind,updated_at DESC,id);
         ''')
-        seed=demo_data()
-        for collection,kind in [('users','user'),('members','member'),('plots','plot'),('cycles','cycle'),('registry','registry')]:
-            for obj in seed[collection]:
-                c.execute('INSERT OR IGNORE INTO ics_entities VALUES (?,?,?,?,?)',(kind,obj['id'],pack({**obj,'version':obj.get('version',1)}),obj.get('version',1),now()))
-        settings={'id':'rules','backdate_days':7,'yield_deviation_percent':50,'demo':True,'version':1}
+        if isinstance(c,PostgresConnection):
+            for label,expr in [('area',"payload::jsonb->>'area_id'"),('member',"payload::jsonb->>'member_id'"),('recipient',"payload::jsonb->>'recipient_id'"),('cycle',"payload::jsonb#>>'{cycle,id}'")]:
+                c.execute(f'CREATE INDEX IF NOT EXISTS ics_scope_{label} ON ics_entities(kind,({expr}),updated_at DESC,id)')
+        self.accounts.initialize(c)
+        if not self.demo_mode() and any(u.get('demo') for u in self.all(c,'user')):
+            raise RuntimeError('Live mode requires a clean database; preserve the demo database separately')
+        if self.demo_mode():
+            seed=demo_data()
+            for collection,kind in [('users','user'),('members','member'),('plots','plot'),('cycles','cycle'),('registry','registry')]:
+                for obj in seed[collection]:
+                    c.execute('INSERT OR IGNORE INTO ics_entities VALUES (?,?,?,?,?)',(kind,obj['id'],pack({**obj,'version':obj.get('version',1)}),obj.get('version',1),now()))
+        settings={'id':'rules','backdate_days':7,'yield_deviation_percent':50,'demo':self.demo_mode(),'version':1}
         c.execute('INSERT OR IGNORE INTO ics_entities VALUES (?,?,?,?,?)',('settings','rules',pack(settings),1,now()))
 
     def get(self,c,kind,ident):
+        cache=request_cache.get();key=('entity',kind,ident)
+        if cache is not None and key in cache:return cache[key]
         row=c.execute('SELECT payload FROM ics_entities WHERE kind=? AND id=?',(kind,ident)).fetchone()
         if not row: fail(404,'ไม่พบรายการที่ต้องการ')
-        return json.loads(row[0])
+        result=json.loads(row[0])
+        if cache is not None:cache[key]=result
+        return result
 
     def all(self,c,kind):
-        return [json.loads(r[0]) for r in c.execute('SELECT payload FROM ics_entities WHERE kind=? ORDER BY updated_at DESC,id',(kind,))]
+        return self.find(c,kind)
+
+    def find(self,c,kind,**filters):
+        import re
+        cache=request_cache.get();key=('find',kind,tuple((k,tuple(v) if isinstance(v,list) else v) for k,v in filters.items()))
+        if cache is not None and key in cache:return cache[key]
+        where=['kind=?'];params=[kind]
+        for path,value in filters.items():
+            if not re.fullmatch(r'[a-z_]+(?:\.[a-z_]+)*',path):raise ValueError('Invalid internal JSON path')
+            if path=='id':expr='id'
+            elif isinstance(c,PostgresConnection):expr=("payload::jsonb->>'"+path+"'") if '.' not in path else ("payload::jsonb#>>'{"+path.replace('.',',')+"}'")
+            else:expr="json_extract(payload,'$."+path+"')"
+            if isinstance(value,list):
+                if not value:return []
+                where.append(expr+' IN ('+','.join('?' for _ in value)+')');params.extend(value)
+            else:where.append(expr+'=?');params.append(value)
+        data=[json.loads(r[0]) for r in c.execute('SELECT payload FROM ics_entities WHERE '+' AND '.join(where)+' ORDER BY updated_at DESC,id',params)]
+        if cache is not None:cache[key]=data
+        return data
+
+    def scoped(self,c,kind,user,**filters):
+        if user['role']=='technical':return []
+        if user['role']=='farmer':
+            member_key='id' if kind=='member' else 'member_id'
+            if member_key in filters and filters[member_key]!=user['member_id']:return []
+            filters[member_key]=user['member_id']
+        else:filters['area_id']=user['areas']
+        return self.find(c,kind,**filters)
 
     def put(self,c,kind,obj,user,event,reason='',old=None):
+        cache=request_cache.get()
+        if cache is not None:cache.clear()
         obj={**obj,'version':old['version']+1 if old else 1,'updated_at':now()}
         if old:
             changed=c.execute('UPDATE ics_entities SET payload=?,version=?,updated_at=? WHERE id=? AND kind=? AND version=?',(pack(obj),obj['version'],obj['updated_at'],obj['id'],kind,old['version'])).rowcount
@@ -170,10 +216,14 @@ class ICS:
         try: self.scope(user,obj); return True
         except HTTPException: return False
 
-    def demo_mode(self): return os.getenv('DEMO_MODE','true').lower()=='true'
+    def demo_mode(self): return os.getenv('DEMO_MODE','false').lower()=='true'
 
     def current_user(self,request:Request):
-        if not self.demo_mode(): fail(503,'โหมดใช้งานจริงยังไม่ได้ตั้งค่าผู้ให้บริการเข้าสู่ระบบ')
+        if not self.demo_mode():
+            user=self.accounts.current_user(request)
+            context=request_context.get()
+            if context is not None:context['principal']=user
+            return user
         token=request.cookies.get('pukmai_session','')
         if not token: fail(401,'กรุณาเลือกบัญชีสาธิตก่อน')
         with self.db() as c:
@@ -184,6 +234,8 @@ class ICS:
             origin=request.headers.get('origin')
             from urllib.parse import urlsplit
             if origin and urlsplit(origin).netloc != request.headers.get('host'): fail(403,'แหล่งที่มาของคำขอไม่ถูกต้อง')
+        context=request_context.get()
+        if context is not None:context['principal']=user
         return user
 
     def validate_context(self,c,user,context,member_id=None,write=False):
@@ -249,10 +301,13 @@ class ICS:
         c.execute('INSERT INTO ics_entities VALUES (?,?,?,?,?)',('notification',payload['id'],pack(payload),1,now()))
 
     def owner_user(self,c,member_id):
-        return next(u['id'] for u in self.all(c,'user') if u.get('member_id')==member_id)
+
+        owner=next((u['id'] for u in self.all(c,'user') if u.get('member_id')==member_id and u.get('active',True)),None)
+        if not owner:fail(422,'สมาชิกยังไม่มีบัญชีที่เปิดใช้งาน กรุณาติดต่อผู้ดูแล')
+        return owner
 
     def assignee(self,c,role,area):
-        candidate=next((u['id'] for u in self.all(c,'user') if u['role']==role and area in u['areas']),None)
+        candidate=next((u['id'] for u in self.all(c,'user') if u['role']==role and area in u['areas'] and u.get('active',True)),None)
         if not candidate: fail(422,'ยังไม่มีผู้รับผิดชอบในพื้นที่นี้')
         return candidate
 
@@ -260,7 +315,7 @@ class ICS:
         fields=activity['fields']; ctx=activity['context']; cycle=activity['cycle']; flags=[]
         def review(code,message): flags.append({'code':code,'severity':'review','message':message})
         settings=self.get(c,'settings','rules')
-        if (datetime.now(BKK).date()-date.fromisoformat(ctx['activity_date'])).days > settings['backdate_days']: review('backdated','บันทึกย้อนหลังเกินเกณฑ์สาธิต')
+        if (datetime.now(BKK).date()-date.fromisoformat(ctx['activity_date'])).days > settings['backdate_days']: review('backdated','บันทึกย้อนหลังเกินเกณฑ์ตรวจ')
         if ctx['activity'] in ('plant','input'):
             entry=activity.get('registry_snapshot')
             if not entry: review('unknown_input','ไม่พบปัจจัยในทะเบียน ต้องให้เจ้าหน้าที่ตรวจ')
@@ -273,7 +328,7 @@ class ICS:
             if not plants: review('no_planting','ยังไม่พบข้อมูลปลูกในรอบนี้')
             actual=fields['quantity']*({'กรัม':.001,'กิโลกรัม':1,'ตัน':1000}[fields['unit']])
             expected=cycle.get('expected_yield_kg',0)
-            if expected and abs(actual-expected)/expected*100 > settings['yield_deviation_percent']: review('yield_deviation','ผลผลิตต่างจากประมาณการเกินเกณฑ์สาธิต')
+            if expected and abs(actual-expected)/expected*100 > settings['yield_deviation_percent']: review('yield_deviation','ผลผลิตต่างจากประมาณการเกินเกณฑ์ตรวจ')
         return flags
 
     def activity_new(self,c,user,body:ActivityInput):
@@ -299,7 +354,7 @@ class ICS:
         self.evidence_check(c,user,body.evidence)
         context=body.context.model_dump(mode='json'); context['cycle_id']=cycle['id']
         if context['activity'] in ('harvest','deliver') and not fields['item']:fields['item']=cycle['crop']
-        obj={'id':uid(),'member_id':plot['member_id'],'area_id':plot['area_id'],'plot':plot,'cycle':cycle,'context':context,'fields':fields,'registry_id':registry['id'] if registry else None,'registry_snapshot':registry,'registry_version':registry['version'] if registry else None,'already_used':body.already_used,'original_transcript':proposal['source']['text'] if proposal else '', 'ai_proposal':proposal['fields'] if proposal else None,'asr_model_id':proposal['source'].get('model_id') if proposal else None,'text_model_id':proposal.get('text_meta',{}).get('model_id') if proposal and proposal.get('text_meta') else None,'recorded_by':user['id'],'submitted_by':None,'status':'draft','assigned_to':user['id'],'evidence':body.evidence,'note':body.note,'created_at':now(),'demo':True,'rule_flags':[],'review_acknowledged':False}
+        obj={'id':uid(),'member_id':plot['member_id'],'area_id':plot['area_id'],'plot':plot,'cycle':cycle,'context':context,'fields':fields,'registry_id':registry['id'] if registry else None,'registry_snapshot':registry,'registry_version':registry['version'] if registry else None,'already_used':body.already_used,'original_transcript':proposal['source']['text'] if proposal else '', 'ai_proposal':proposal['fields'] if proposal else None,'asr_model_id':proposal['source'].get('model_id') if proposal else None,'text_model_id':proposal.get('text_meta',{}).get('model_id') if proposal and proposal.get('text_meta') else None,'recorded_by':user['id'],'submitted_by':None,'status':'draft','assigned_to':user['id'],'evidence':body.evidence,'note':body.note,'created_at':now(),'demo':self.demo_mode(),'rule_flags':[],'review_acknowledged':False}
         obj['proposal_history']=[{'source':p['source'],'fields':p['fields'],'context':p['context'],'text_meta':p.get('text_meta')} for p in proposals]
         if body.input_kind and body.context.activity != 'input':fail(422,'ประเภทปุ๋ยหรือน้ำหมักใช้กับกิจกรรมดูแลแปลงเท่านั้น')
         obj['input_kind']=body.input_kind
@@ -403,7 +458,7 @@ class ICS:
                         if entry['status']!='approved':fail(422,'รายการเดิมยังไม่อนุมัติ ให้พิจารณาทะเบียนก่อนเชื่อมคำขอ')
                     else:
                         if not old.get('formula') or not old.get('source'):fail(422,'ต้องมีสูตรหรือรายละเอียดและแหล่งที่มาก่อนอนุมัติ')
-                        entry={'id':uid(),'code':'REQ-'+ident[:8].upper(),'name':old['name'],'category':old['category'],'aliases':[],'formula':old['formula'],'source':old['source'],'allowed_units':old['allowed_units'],'evidence':old['evidence'],'status':'approved','scope':cmd.fields.get('scope',{'crops':['ถั่วเหลือง'],'standards':['Organic','T1','T2']}),'valid_from':cmd.fields.get('valid_from',datetime.now(BKK).date().isoformat()),'valid_until':cmd.fields.get('valid_until'),'conditions':str(cmd.fields.get('conditions','ตรวจตามทะเบียน')),'reviewer_id':user['id'],'reviewed_at':now(),'reason':cmd.reason,'request_id':ident,'demo':True}
+                        entry={'id':uid(),'code':'REQ-'+ident[:8].upper(),'name':old['name'],'category':old['category'],'aliases':[],'formula':old['formula'],'source':old['source'],'allowed_units':old['allowed_units'],'evidence':old['evidence'],'status':'approved','scope':cmd.fields.get('scope',{'crops':['ถั่วเหลือง'],'standards':['Organic','T1','T2']}),'valid_from':cmd.fields.get('valid_from',datetime.now(BKK).date().isoformat()),'valid_until':cmd.fields.get('valid_until'),'conditions':str(cmd.fields.get('conditions','ตรวจตามทะเบียน')),'reviewer_id':user['id'],'reviewed_at':now(),'reason':cmd.reason,'request_id':ident,'demo':self.demo_mode()}
                         self.validate_registry(entry)
                         entry=self.put(c,'registry',entry,user,'approved_from_request',cmd.reason)
                     obj['registry_id']=entry['id']
@@ -426,7 +481,7 @@ class ICS:
 
     def receipt_holds(self,c,receipt):
         cycle=receipt['cycle_id'];reasons=[]
-        acts=[a for a in self.all(c,'activity') if a['cycle']['id']==cycle and a['status']!='draft']
+        acts=[a for a in self.find(c,'activity',**{'cycle.id':cycle}) if a['status']!='draft']
         for a in acts:
             if a['status']!='internally_approved':reasons.append('กิจกรรมยังไม่อนุมัติภายใน: '+a['id'][:8])
             if a.get('rule_flags') and not a.get('review_acknowledged'):reasons.append('มีปัจจัยหรือข้อแจ้งเตือนรอพิจารณา')
@@ -452,7 +507,7 @@ class ICS:
         sources=[]
         for bag_id,weight in c.execute('SELECT bag_id,weight_g FROM ics_allocations WHERE lot_id=?',(ident,)):
             bag=self.get(c,'bag',bag_id);receipt=self.get(c,'receipt',bag['receipt_id']);harvest=self.get(c,'activity',receipt['harvest_id']);self.scope(user,harvest)
-            acts=[a for a in self.all(c,'activity') if a['cycle']['id']==receipt['cycle_id']]
+            acts=self.find(c,'activity',**{'cycle.id':receipt['cycle_id']})
             sources.append({'bag':self.bag_view(c,bag),'allocated_kg':weight/1000,'receipt':receipt,'harvest':harvest,'plot':harvest['plot'],'cycle':harvest['cycle'],'activities':acts,'evidence_ids':list({i for a in acts for i in a['evidence']})})
         return {'lot':lot,'sources':sources,'total_kg':sum(s['allocated_kg'] for s in sources)}
 
@@ -478,9 +533,14 @@ class ICS:
             return {'user':user,'demo_mode':True}
 
         @router.post('/auth/logout')
-        def logout(request:Request,response:Response,user=auth):
-            with self.transaction() as c:c.execute('DELETE FROM ics_sessions WHERE token_hash=?',(hashlib.sha256(request.cookies.get('pukmai_session','').encode()).hexdigest(),))
-            response.delete_cookie('pukmai_session');return {'ok':True}
+        def logout(request:Request,response:Response):
+            # Idempotent, including already expired sessions.
+            with self.transaction() as c:
+                c.execute('DELETE FROM ics_sessions WHERE token_hash=?',(hashlib.sha256(request.cookies.get('pukmai_session','').encode()).hexdigest(),))
+                c.execute('DELETE FROM auth_sessions WHERE token_hash=?',(hashlib.sha256(request.cookies.get(self.accounts.cookie_name(),'').encode()).hexdigest(),))
+            response.delete_cookie('pukmai_session',path='/')
+            response.delete_cookie(self.accounts.cookie_name(),path='/',secure=self.accounts.cookie_name().startswith('__Host-'),httponly=True,samesite='strict')
+            return {'ok':True}
 
         @router.get('/me')
         def me(user=auth):return {'user':user,'demo_mode':self.demo_mode(),'roles':ROLE_NAMES}
@@ -488,12 +548,13 @@ class ICS:
         @router.get('/workspace')
         def workspace(user=auth):
             with self.db() as c:
-                members=[m for m in self.all(c,'member') if self.visible(user,{**m,'member_id':m['id']})]
-                plots=[p for p in self.all(c,'plot') if self.visible(user,p)]
-                cycles=[p for p in self.all(c,'cycle') if self.visible(user,p)]
+                members=self.scoped(c,'member',user)
+                plots=self.scoped(c,'plot',user)
+                cycles=self.scoped(c,'cycle',user)
                 people=[u for u in self.all(c,'user') if u['role']!='technical' and (set(user['areas'])&set(u['areas']))]
                 if user['role']=='farmer':people=[u for u in people if u['role']!='farmer' or u['id']==user['id']]
-                return {'user':user,'members':members,'plots':plots,'cycles':cycles,'people':people,'settings':self.get(c,'settings','rules'),'status_names':STATUS_NAMES,'today':datetime.now(BKK).date().isoformat(),'demo_mode':self.demo_mode()}
+                areas=self.all(c,'area') if user.get('is_admin') else [a for a in self.all(c,'area') if a['id'] in user['areas']]
+                return {'user':user,'members':members,'plots':plots,'cycles':cycles,'people':people,'areas':areas,'settings':self.get(c,'settings','rules'),'status_names':STATUS_NAMES,'today':datetime.now(BKK).date().isoformat(),'demo_mode':self.demo_mode()}
 
         @router.get('/registry')
         def registry(q:str='',plot_id:str|None=None,activity:str='input',include_unapproved:bool=False,day:str|None=None,input_kind:Literal['fertilizer','ferment']|None=None,user=auth):
@@ -561,7 +622,7 @@ class ICS:
         @router.get('/activities')
         def activities(member_id:str|None=None,plot_id:str|None=None,cycle_id:str|None=None,status:str|None=None,assigned_to:str|None=None,user=auth):
             with self.db() as c:
-                return [a for a in self.all(c,'activity') if self.visible(user,a) and (not member_id or a['member_id']==member_id) and (not plot_id or a['plot']['id']==plot_id) and (not cycle_id or a['cycle']['id']==cycle_id) and (not status or a['status']==status) and (not assigned_to or a.get('assigned_to')==assigned_to)]
+                return self.scoped(c,'activity',user,**{key:value for key,value in {'member_id':member_id,'plot.id':plot_id,'cycle.id':cycle_id,'status':status,'assigned_to':assigned_to}.items() if value})
 
         @router.post('/activities')
         def activity_create(body:ActivityInput,user=auth):
@@ -632,7 +693,7 @@ class ICS:
                 member=self.get(c,'member',body.member_id or user.get('member_id') or '')
                 self.scope(user,{**member,'member_id':member['id']});self.evidence_check(c,user,body.evidence)
                 self.validate_registry({'status':'pending','allowed_units':body.allowed_units,'scope':{}})
-                obj={**raw,'id':uid(),'member_id':member['id'],'area_id':member['area_id'],'requested_by':user['id'],'submitted_by':user['id'],'assigned_to':self.assignee(c,'manager',member['area_id']),'status':'submitted','created_at':now(),'demo':True}
+                obj={**raw,'id':uid(),'member_id':member['id'],'area_id':member['area_id'],'requested_by':user['id'],'submitted_by':user['id'],'assigned_to':self.assignee(c,'manager',member['area_id']),'status':'submitted','created_at':now(),'demo':self.demo_mode()}
                 obj=self.put(c,'input_request',obj,user,'submitted');self.remember(c,user,body.client_request_id,'input_request',raw,obj['id']);self.notify(c,obj['assigned_to'],'มีคำขอปัจจัยใหม่: '+obj['name'],'input_request',obj['id']);return obj
 
         @router.post('/input-requests/{ident}/action')
@@ -651,7 +712,7 @@ class ICS:
                     a=self.get(c,'activity',body.activity_id)
                     if a['cycle']['id']!=cycle['id']:fail(422,'กิจกรรมไม่ตรงรอบ')
                     if user['role']=='inspector' and a['assigned_to']!=user['id']:fail(403,'รับตรวจได้เฉพาะงานที่มอบหมาย')
-                obj={**body.model_dump(mode='json'),'id':uid(),'member_id':plot['member_id'],'area_id':plot['area_id'],'opened_by':user['id'],'submitted_by':user['id'],'status':'open','evidence':[],'created_at':now(),'demo':True}
+                obj={**body.model_dump(mode='json'),'id':uid(),'member_id':plot['member_id'],'area_id':plot['area_id'],'opened_by':user['id'],'submitted_by':user['id'],'status':'open','evidence':[],'created_at':now(),'demo':self.demo_mode()}
                 obj=self.put(c,'nonconformity',obj,user,'opened',body.description);self.notify(c,obj['assignee_id'],'มีข้อบกพร่องที่ต้องแก้ไข','nonconformity',obj['id']);return obj
 
         @router.post('/nonconformities/{ident}/action')
@@ -693,10 +754,10 @@ class ICS:
                 if harvest['context']['activity']!='harvest' or harvest['status'] in ('draft','returned'):fail(422,'ต้องอ้างอิงกิจกรรมเก็บเกี่ยวที่ส่งแล้ว')
                 ident=uid();bags=[]
                 for entry in body.bags:
-                    weight=grams(entry.get('weight_kg'));code=str(entry.get('code') or f'DEMO-BAG-{uid()[:10]}').strip()[:120]
+                    weight=grams(entry.get('weight_kg'));code=str(entry.get('code') or f'BAG-{uid()[:10]}').strip()[:120]
                     if c.execute('SELECT 1 FROM ics_bag_codes WHERE code=?',(code,)).fetchone() or code in [b['code'] for b in bags]:fail(409,'รหัสกระสอบซ้ำ')
-                    bags.append({'id':uid(),'code':code,'weight_g':weight,'weight_kg':weight/1000,'receipt_id':ident,'member_id':harvest['member_id'],'area_id':harvest['area_id'],'cycle_id':harvest['cycle']['id'],'warehouse':body.warehouse,'standard':harvest['cycle']['standard'],'demo':True})
-                obj={'id':ident,'harvest_id':harvest['id'],'member_id':harvest['member_id'],'area_id':harvest['area_id'],'cycle_id':harvest['cycle']['id'],'plot_id':harvest['plot']['id'],'reported_quantity':harvest['fields']['quantity'],'reported_unit':harvest['fields']['unit'],'actual_weight_kg':sum(b['weight_g'] for b in bags)/1000,'warehouse':body.warehouse,'standard':harvest['cycle']['standard'],'received_by':user['id'],'created_at':now(),'status':'received','demo':True}
+                    bags.append({'id':uid(),'code':code,'weight_g':weight,'weight_kg':weight/1000,'receipt_id':ident,'member_id':harvest['member_id'],'area_id':harvest['area_id'],'cycle_id':harvest['cycle']['id'],'warehouse':body.warehouse,'standard':harvest['cycle']['standard'],'demo':self.demo_mode()})
+                obj={'id':ident,'harvest_id':harvest['id'],'member_id':harvest['member_id'],'area_id':harvest['area_id'],'cycle_id':harvest['cycle']['id'],'plot_id':harvest['plot']['id'],'reported_quantity':harvest['fields']['quantity'],'reported_unit':harvest['fields']['unit'],'actual_weight_kg':sum(b['weight_g'] for b in bags)/1000,'warehouse':body.warehouse,'standard':harvest['cycle']['standard'],'received_by':user['id'],'created_at':now(),'status':'received','demo':self.demo_mode()}
                 obj['hold_reasons']=self.receipt_holds(c,obj);obj['release_required']=bool(obj['hold_reasons']);obj['status']='held' if obj['hold_reasons'] else 'received'
                 obj=self.put(c,'receipt',obj,user,'received')
                 for bag in bags:
@@ -734,7 +795,7 @@ class ICS:
                     allocations.append((bag['id'],weight));standards.add(bag['standard']);areas.add(bag['area_id'])
                 if len(standards)>1:fail(409,'ระงับธุรกรรม: ห้ามปะปน Organic / T1 / T2 ในล็อตเดียวกัน')
                 if len(areas)>1:fail(422,'ต้นแบบให้จัดล็อตแยกพื้นที่เพื่อควบคุมสิทธิ์ตรวจย้อนหลัง')
-                ident=uid();obj={'id':ident,'name':body.name,'code':'DEMO-LOT-'+ident[:8].upper(),'area_id':next(iter(areas)),'member_id':None,'standard':next(iter(standards)),'total_kg':sum(a[1] for a in allocations)/1000,'status':'open','created_by':user['id'],'created_at':now(),'demo':True}
+                ident=uid();obj={'id':ident,'name':body.name,'code':'LOT-'+ident[:8].upper(),'area_id':next(iter(areas)),'member_id':None,'standard':next(iter(standards)),'total_kg':sum(a[1] for a in allocations)/1000,'status':'open','created_by':user['id'],'created_at':now(),'demo':self.demo_mode()}
                 obj=self.put(c,'lot',obj,user,'created')
                 for bag_id,weight in allocations:c.execute('INSERT INTO ics_allocations VALUES (?,?,?)',(ident,bag_id,weight))
                 self.remember(c,user,body.client_request_id,'lot',raw,ident);return obj
@@ -763,7 +824,7 @@ class ICS:
             allowed={'input_request','nonconformity','receipt','lot','amendment'}
             if kind not in allowed:fail(404,'ไม่พบประเภทงาน')
             with self.db() as c:
-                data=[o for o in self.all(c,kind) if self.visible(user,o)]
+                data=self.scoped(c,kind,user)
                 if kind=='receipt':
                     data=[{**o,'current_hold_reasons':self.receipt_holds(c,o),'status':'held' if self.receipt_holds(c,o) or (o.get('release_required') and not o.get('released_by')) else 'received'} for o in data]
                 return data
@@ -773,7 +834,7 @@ class ICS:
             with self.db() as c:
                 tasks=[]
                 for kind in ('activity','input_request','nonconformity','amendment'):
-                    for obj in self.all(c,kind):
+                    for obj in self.scoped(c,kind,user):
                         if not self.visible(user,obj):continue
                         assigned=obj.get('assigned_to') or (obj.get('assignee_id') if obj.get('status') in ('open','returned') else None)
                         if assigned==user['id'] or user['role']=='manager' or user['role']=='auditor':tasks.append({**obj,'kind':kind,'assigned_to':assigned,'overdue':bool(obj.get('due_date') and obj['due_date']<datetime.now(BKK).date().isoformat() and obj['status']!='closed')})
@@ -792,7 +853,7 @@ class ICS:
 
         @router.get('/notifications')
         def notifications(user=auth):
-            with self.db() as c:return [n for n in self.all(c,'notification') if n['recipient_id']==user['id']]
+            with self.db() as c:return self.find(c,'notification',recipient_id=user['id'])
 
         @router.post('/notifications/{ident}/read')
         def notification_read(ident:str,user=auth):
@@ -806,17 +867,18 @@ class ICS:
             self.role(user,'manager')
             with self.transaction() as c:
                 old=self.get(c,'settings','rules');self.check_version(old,cmd.version)
-                if not cmd.reason.strip():fail(422,'ต้องระบุเหตุผลเปลี่ยนเกณฑ์สาธิต')
+                if not cmd.reason.strip():fail(422,'ต้องระบุเหตุผลเปลี่ยนเกณฑ์ตรวจ')
                 obj={**old,**{k:v for k,v in cmd.fields.items() if k in ('backdate_days','yield_deviation_percent')}}
                 if any(isinstance(obj[k],bool) or not isinstance(obj[k],(int,float)) or not 0<=obj[k]<=1000 for k in ('backdate_days','yield_deviation_percent')):fail(422,'เกณฑ์ต้องอยู่ในช่วง 0–1000')
                 return self.put(c,'settings',obj,user,'changed',cmd.reason,old)
 
         @router.post('/evidence')
-        async def upload(file:UploadFile=File(...),member_id:str|None=None,user=auth):
+        def upload(file:UploadFile=File(...),member_id:str|None=None,user=auth):
             self.role(user,'farmer','extension','inspector','manager','warehouse')
             try:
+                if not self.demo_mode():consume_budget(self.db,'evidence:'+user['id'],20)
                 limit_mb=4 if os.getenv('VERCEL') else 8
-                data=await file.read(limit_mb*1024*1024+1)
+                data=file.file.read(limit_mb*1024*1024+1)
                 if not data or len(data)>limit_mb*1024*1024:fail(422,f'หลักฐานต้องไม่ว่างและไม่เกิน {limit_mb} MB')
                 mime=(file.content_type or '').split(';')[0]
                 signatures={'image/png':data.startswith(b'\x89PNG\r\n\x1a\n'),'image/jpeg':data.startswith(b'\xff\xd8\xff'),'application/pdf':data.startswith(b'%PDF-')}
@@ -824,6 +886,14 @@ class ICS:
                 with self.transaction() as c:
                     member=self.get(c,'member',member_id or user.get('member_id') or '')
                     self.scope(user,{**member,'member_id':member['id']})
+                    if not self.demo_mode():
+                        entries=self.all(c,'evidence')
+                        total=sum(e.get('size',0) for e in entries)
+                        own=sum(e.get('size',0) for e in entries if e.get('member_id')==member['id'])
+                        if total+len(data)>int(os.getenv('EVIDENCE_TOTAL_LIMIT_MB','400'))*1024*1024:
+                            fail(413,'พื้นที่เก็บหลักฐานของกลุ่มเต็ม กรุณาติดต่อผู้ดูแลก่อนส่งไฟล์เพิ่ม')
+                        if own+len(data)>int(os.getenv('EVIDENCE_MEMBER_LIMIT_MB','100'))*1024*1024:
+                            fail(413,'หลักฐานของสมาชิกเกินพื้นที่ที่กำหนด กรุณาติดต่อผู้ดูแล')
                     ident=uid();path=None
                     if isinstance(c,PostgresConnection):
                         # Small prototype evidence stays private and durable in
@@ -833,7 +903,7 @@ class ICS:
                         folder=Path(os.getenv('EVIDENCE_DIR','data/evidence'));folder.mkdir(parents=True,exist_ok=True);local_path=folder/ident;local_path.write_bytes(data);path=str(local_path.resolve())
                     obj={'id':ident,'name':Path(file.filename or 'หลักฐาน').name[:150],'mime':mime,'size':len(data),'sha256':hashlib.sha256(data).hexdigest(),'path':path,'storage':'postgres' if path is None else 'local','uploaded_by':user['id'],'member_id':member['id'],'area_id':member['area_id'],'created_at':now()}
                     obj=self.put(c,'evidence',obj,user,'uploaded');return {k:v for k,v in obj.items() if k!='path'}
-            finally:await file.close()
+            finally:file.file.close()
 
         @router.get('/evidence/{ident}')
         def evidence_download(ident:str,user=auth):

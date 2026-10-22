@@ -312,7 +312,7 @@ export default function WorkDetail({
             item.recorded_by ||
             item.requested_by ||
             item.created_by ||
-            "ข้อมูลตั้งต้นสาธิต"}
+            "ไม่ได้ระบุผู้บันทึก"}
         </span>
         <span>
           ผู้รับงาน: {recipient?.name || item.assigned_to || "ไม่มีงานค้าง"}

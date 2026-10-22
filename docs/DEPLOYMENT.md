@@ -1,49 +1,46 @@
-# Deploy บน Vercel แผนฟรี
+# Deploy ระบบบัญชีจริงบน Vercel
 
-ออนไลน์แล้วเมื่อ 22 ต.ค. 2026 ที่ **https://pukmai-voice-ics.vercel.app** ใช้ Vercel สำหรับ frontend/FastAPI พร้อม Neon PostgreSQL แผน Free ใน region Singapore (sin1) โปรเจกต์ pukmai-voice-ics เชื่อม GitHub aek-ak/Puk_Mai แล้ว เจ้าของบัญชียืนยันการเก็บคีย์ฝั่ง server และเปิดโหมดสาธิตแล้ว
+เว็บ [pukmai-voice-ics.vercel.app](https://pukmai-voice-ics.vercel.app) ใช้ Vercel frontend + Python API ใน region Singapore และ Neon PostgreSQL โปรเจกต์ pukmai-db เชื่อม repo aek-ak/Puk_Mai
 
-## ข้อมูลและไฟล์
+## แยก environment
 
-- ในเครื่องใช้ SQLite ตามเดิมเมื่อไม่มี DATABASE_URL
-- บน Vercel ต้องมี PostgreSQL DATABASE_URL และจะปฏิเสธการเริ่มถ้าไม่มี ห้าม fallback ไป SQLite ใน /tmp เพราะข้อมูลไม่คงอยู่
-- กิจกรรม ล็อต session และ audit เก็บใน PostgreSQL
-- หลักฐานขนาดเล็กของต้นแบบเก็บเป็น BYTEA ในตาราง ics_evidence_content และตรวจสิทธิ์ผ่าน API ก่อนดาวน์โหลด ไม่เผยแพร่ public URL
-- ไฟล์ที่อัปโหลดผ่านเว็บจำกัด 4 MB ต่อไฟล์ตามข้อจำกัด request ของ Vercel หลักฐานจะใช้โควตาฐานข้อมูลร่วมกับข้อมูลอื่น หากขยายใช้งานควรย้ายไฟล์ไป private object storage
-- ฐานข้อมูล cloud เริ่มจากข้อมูลสมมุติ ไม่อัปโหลด SQLite, หลักฐาน หรือ .env ในเครื่องขึ้นไปพร้อม repo
+- ฐานสาธิตเดิมอยู่ main/neondb เก็บไว้แยก ไม่ลบหรือยกข้อมูลสมมุติเป็นข้อมูลจริง
+- production ใช้ production-live / pukmai_live เริ่มด้วยบัญชีเจ้าของที่ยังไม่ได้ตั้งรหัสผ่าน ไม่มีข้อมูลเกษตรสมมุติ
+- QA ใช้ qa-live-auth ข้อมูลสังเคราะห์และ schema ทดสอบแยก ห้ามชี้ชุดทดสอบไป production
+- runtime ใช้ pukmai_runtime แบบ pooled ไม่มี DDL/CREATEDB/CREATEROLE/BYPASSRLS หรือ UPDATE/DELETE audit; migrator ใช้ owner/direct URL เฉพาะนอก runtime
 
-## การตั้งค่า Vercel
+## ตั้ง Secret ฝั่ง server
 
-1. เชื่อม repo และสร้าง Neon integration โดยเลือก Free (free_v3), region sin1 และไม่เปิดบริการ Auth เพิ่ม
-2. เจ้าของบัญชียืนยันเงื่อนไข Neon ผ่านหน้าของ Vercel ก่อนสร้าง resource
-3. เชื่อม DATABASE_URL ของ integration เข้ากับ project environment
-4. ตั้ง ASR_PROVIDER=hosted และ SESSION_SECURE=true
-5. เก็บ TYPHOON_API_KEY เป็น Secret ฝั่ง server หลังได้รับอนุญาตจากเจ้าของคีย์ ไม่ใช้ชื่อ VITE_ และไม่ใส่คีย์ใน Git
-6. โหมด cloud ปิด DEMO_MODE เป็นค่าเริ่มต้น การเปิด DEMO_MODE=true ต้องตกลงว่าจะเป็นเว็บสาธิตที่ผู้เข้าชมเลือกบัญชีตัวอย่างและแก้ข้อมูลสาธิตได้ ไม่ใช่ login production
-7. deploy และตรวจ /api/health, /demo, /record และ refresh เส้นทางโดยตรง
+| ชื่อ | ค่า/หน้าที่ |
+|---|---|
+| DATABASE_URL | URL pooled ของ pukmai_runtime เฉพาะฐานจริง |
+| ACCOUNT_ENCRYPTION_KEY | Fernet key สำหรับ MFA ต้องสำรองแยกอย่างปลอดภัย |
+| DEMO_MODE | false |
+| SESSION_SECURE | true |
+| APP_ORIGIN | https://pukmai-voice-ics.vercel.app |
+| ASR_PROVIDER | hosted |
+| TYPHOON_API_KEY | คีย์ที่เจ้าของอนุญาตให้เก็บบน Vercel |
 
-vercel.json รวม Vite frontend และ Python function api/index.py ใน deployment เดียว FFmpeg ใช้ binary ที่มากับ imageio-ffmpeg ข้อมูลชั่วคราวระหว่างแปลงเสียงอยู่ใน temporary directory เท่านั้น อ่าน PCM ด้วย standard library เพื่อลด bundle; numpy/soundfile และเครื่องมือทดสอบอยู่ใน requirements-dev.txt ไม่รวมใน cloud runtime
+ห้ามใช้ VITE_* กับ secret และห้ามใส่ URL migrator/คีย์เจ้าของฐานสำรองไว้ใน runtime ถอด POSTGRES_URL, POSTGRES_URL_NON_POOLING, POSTGRES_PASSWORD, POSTGRES_URL_NO_SSL, POSTGRES_PRISMA_URL, DATABASE_URL_UNPOOLED และ PGPASSWORD จาก Production หลังเจ้าของอนุญาต การเปลี่ยน environment ไม่เปลี่ยน deployment ที่สร้างไปแล้ว
 
-PostgreSQL ใช้ transaction advisory lock รักษาการเขียนแบบเรียงลำดับสำหรับ idempotency/version/ยอดน้ำหนักเช่นเดียวกับ SQLite รุ่นเดิม ไม่ใช้ session-level prepared statements เพื่อรองรับ transaction pooler การ seed ครั้งแรกทำภายใต้ transaction และมี schema marker ป้องกันการเขียน seed ซ้ำทุก cold start
+## ขั้นตอนอัปเดต
 
-## ตรวจหลัง deploy
+1. ตรวจ schema/migration บน QA ด้วย direct URL ก่อน ปัจจุบัน version 3
+2. รัน backend.main.init_db() ด้วย migrator บน production ก่อน deploy; runtime ตรวจ marker แล้วข้าม DDL
+3. สำหรับฐานว่าง bootstrap ครั้งเดียวตาม [LIVE_OPERATIONS.md](LIVE_OPERATIONS.md) เก็บ invitation เป็นไฟล์ private ที่ gitignore เจ้าของตั้งรหัสผ่าน/MFA เอง
+4. รัน backend tests, TypeScript/Vite build และตรวจ dependency
+5. ตั้ง environment ของ Production ให้ตรง แล้วสร้าง deployment ด้วย vercel deploy --prod --skip-domain ตรวจ deployment ก่อน promote
+6. ตรวจ /api/auth/config เป็น false, API ข้อมูลไม่มี session ต้อง 401, demo login ต้อง 404, CSRF ผิดต้อง 403 และหน้าล็อกอินแสดงผลได้
+7. Promote deployment ที่ตรวจแล้วไปโดเมนหลัก ตรวจซ้ำบนโดเมนจริง และเก็บ deployment ID/commit ในบันทึกการปล่อย
 
-- ทดสอบ PostgreSQL จริง รวม rollback, version conflict และห้ามจัดน้ำหนักเกินคงเหลือ
-- เลือกบัญชีทุก role และตรวจสิทธิ์ทั้งการอ่าน/เขียน
-- ทดสอบถอดเสียงจริงผ่าน hosted Isan ASR และตรวจชื่อที่ไม่ตรงทะเบียน
-- อัปโหลด/ดาวน์โหลดหลักฐาน ตรวจสิทธิ์ข้ามสมาชิก และตรวจไฟล์ยังอยู่หลัง deploy ใหม่
-- ดาวน์โหลด PDF/Excel ภาษาไทย และตรวจ cookie Secure
-- มี Free plan ไม่ได้หมายถึงไม่มีโควตา การใช้ Typhoon API เป็นสิทธิ์/โควตาอีกส่วนหนึ่ง ไม่รวมในแผน hosting/database
+หาก rollback ต้องเลือกเวอร์ชันที่รองรับ schema/ระบบบัญชีจริง ห้ามสลับกลับรุ่น demo แล้วชี้ฐานจริง ไม่ restore ฐานทับข้อมูลใหม่โดยไม่มีแผนคืนข้อมูล สำเนาค่าฐาน demo เดิมเก็บส่วนตัวเพื่อการย้อนรุ่นที่จำเป็น
 
-## ผลตรวจ
+## ไฟล์และข้อจำกัด
 
-- backend 63 tests ผ่าน และ frontend build ผ่าน
-- PostgreSQL จริง: idempotency/version/context, planting→approval→receiving→lot→trace/balance/mixed-standard blocks ผ่านใน schema ทดสอบแยก ใช้ direct URL สำหรับ search_path ส่วน production ใช้ pooled URL
-- หลักฐาน BYTEA ตรวจดาวน์โหลดตรงทุก byte และปฏิเสธสมาชิกอื่น ผ่านใน schema แยก; ลบเฉพาะ schema ทดสอบที่สร้างเองหลังจบ
-- Production: หน้า / และ /record, API health, login/workspace ทั้ง 7 บทบาท และ cookie Secure ผ่าน
-- Production: PDF/XLSX รายงานภาษาไทยผ่าน, Text API กับประโยคหอยแครงคงชื่อและจำนวน 30 ลิตรตามที่พูด
-- Production: เสียงตัวอย่างสาธารณะจาก Typhoon ยาว 6.91 วินาที ผ่าน hosted typhoon-isan-asr-realtime ใช้เวลาประมวลผล upstream ประมาณ 500 ms ในครั้งที่ตรวจ (ไม่ใช่ค่ารับประกันและไม่รวมทุกช่วงของ request) SHA256 ตรวจตรงกับไฟล์ต้นทางก่อนส่ง ผลอยู่ data/cloud-asr-smoke.json ที่ไม่เข้า Git
-- ยังไม่ได้สร้างและส่งกิจกรรมทดสอบค้างไว้ผ่าน production; workflow การเขียนตรวจใน PostgreSQL schema แยกแทน
+vercel.json รวม Vite และ api/index.py ใน deployment เดียว .vercelignore และ excludeFiles กัน .env, .vercel, ฐานในเครื่อง, เสียง, artifacts, tests และ local ASR worker ออกจาก function bundle FFmpeg ใช้ binary ใน imageio-ffmpeg
 
-การมีคีย์และบัญชีตัวอย่างไม่ใช่ authentication สำหรับข้อมูลจริง เว็บนี้เปิดสลับบัญชีสาธิตตามที่อนุญาต
+หลักฐานสูงสุด 4 MB ต่อไฟล์ เก็บ BYTEA ใน PostgreSQL แบบ private มี quota ทั้งกลุ่ม 400 MB/สมาชิก 100 MB เริ่มต้น ต้องปรับตามแผนฐานและพื้นที่ที่เหลือ หากโตควรย้าย private object storage การเก็บไฟล์ใน /tmp ไม่ถาวรและใช้เฉพาะระหว่างแปลงเสียง
 
-อ้างอิง: [Neon บน Vercel](https://vercel.com/marketplace/neon), [Python runtime](https://vercel.com/docs/functions/runtimes/python), [SQLite บน Vercel](https://vercel.com/kb/guide/is-sqlite-supported-in-vercel)
+Connection pool จำกัด 3 ต่อ instance พร้อม statement/lock timeout ใช้ transaction advisory locks ตามพื้นที่สำหรับยอดและเวอร์ชัน ตั้งค่าแชร์ล็อกส่วนกลางเมื่อเปลี่ยนทะเบียน/เกณฑ์ ไม่มี session-level prepared statements เพื่อรองรับ transaction pooler
+
+แผน Free มีโควตาและ scale-to-zero; ไม่ใช่ SLA หรือคำรับรองรองรับโหลดจำนวนมาก การสำรองอัตโนมัติ/กู้คืน/แจ้งเตือนส่วนกลางยังต้องจัดการก่อนใช้งานที่มีข้อกำหนดต่อเนื่อง ดู [คู่มือปฏิบัติการ](LIVE_OPERATIONS.md) และ [ผลตรวจล่าสุด](SECURITY_REVIEW.md)

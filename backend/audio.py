@@ -31,7 +31,7 @@ def normalize(data: bytes, folder: str):
         import imageio_ffmpeg
         executable = imageio_ffmpeg.get_ffmpeg_exe()
     try:
-        result = subprocess.run([executable or 'ffmpeg', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', str(source), '-t', '31', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', str(target)], capture_output=True, timeout=30)
+        result = subprocess.run([executable or 'ffmpeg', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-format_whitelist', 'wav,ogg,matroska,webm,mp3,mov,flac,aac', '-probesize', '1048576', '-analyzeduration', '1000000', '-i', str(source), '-t', '31', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', str(target)], capture_output=True, timeout=30)
     except FileNotFoundError:
         raise HTTPException(503, 'ระบบเสียงยังไม่พร้อม: ไม่พบโปรแกรมแปลงเสียง')
     except OSError:

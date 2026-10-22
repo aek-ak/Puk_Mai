@@ -74,7 +74,9 @@ export default function Staff({
     hold_produce: true,
   });
   const [harvest, setHarvest] = useState(""),
-    [warehouse, setWarehouse] = useState("คลังชุมชนสาธิต"),
+    [warehouse, setWarehouse] = useState(
+      workspace.demo_mode ? "คลังชุมชนสาธิต" : "",
+    ),
     [bagRows, setBagRows] = useState([{ code: "", weight_kg: "" }]),
     [lotName, setLotName] = useState(""),
     [weights, setWeights] = useState<Record<string, string>>({}),
@@ -396,7 +398,7 @@ export default function Staff({
         reports: "รายงาน",
         registry: "ทะเบียนกลาง",
         amendments: "คำขอแก้ไขข้อมูล",
-        settings: "เกณฑ์ตรวจสาธิต",
+        settings: "เกณฑ์ตรวจ",
       } as any
     )[view] || "งานของฉัน";
   if (createRequest)
@@ -413,7 +415,7 @@ export default function Staff({
     <>
       <div className="intro">
         <div>
-          <span className="eyebrow">พื้นที่ทำงานเจ้าหน้าที่ · ข้อมูลสาธิต</span>
+          <span className="eyebrow">พื้นที่ทำงานเจ้าหน้าที่</span>
           <h1>{title}</h1>
           <p>
             {role === "auditor"
@@ -790,7 +792,7 @@ export default function Staff({
                         รหัสกระสอบชุมชน
                         <input
                           value={row.code}
-                          placeholder="เว้นว่างเพื่อสร้างรหัสสาธิต"
+                          placeholder="เว้นว่างเพื่อสร้างรหัสอัตโนมัติ"
                           onChange={(e) =>
                             setBagRows((list) =>
                               list.map((r, n) =>
@@ -909,7 +911,7 @@ export default function Staff({
                       <input
                         value={lotName}
                         onChange={(e) => setLotName(e.target.value)}
-                        placeholder="ตั้งชื่อล็อตสาธิต"
+                        placeholder="ตั้งชื่อล็อตผลผลิต"
                       />
                     </label>
                     <button
@@ -1005,7 +1007,7 @@ export default function Staff({
             <section className="panel">
               <h2>
                 <FileDown size={23} />
-                ส่งออกรายงานตัวอย่าง
+                ส่งออกรายงาน
               </h2>
               <p className="muted">
                 คำนวณจากฐานข้อมูลจริงในขอบเขตสิทธิ์ของบัญชีที่กำลังใช้งาน
@@ -1103,7 +1105,7 @@ export default function Staff({
                         },
                       }),
                     );
-                    setMessage("บันทึกเกณฑ์สาธิตแล้ว");
+                    setMessage("บันทึกเกณฑ์ตรวจแล้ว");
                     refresh();
                   } catch (e) {
                     setMessage((e as Error).message);

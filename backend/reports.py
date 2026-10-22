@@ -6,6 +6,10 @@ from xml.sax.saxutils import escape
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from backend.demo import STATUS_NAMES
+from backend.security import live_mode
+
+def report_label():
+    return "รายงานข้อมูลการปฏิบัติงาน" if live_mode() else "รายงานตัวอย่าง · ข้อมูลสาธิต"
 from backend.domain import activity_label
 from backend.ics import now
 
@@ -63,7 +67,7 @@ def workbook_bytes(title,headers,rows):
     wb=Workbook();ws=wb.active;ws.title='รายงาน'
     ws.append([title]);ws.merge_cells(start_row=1,start_column=1,end_row=1,end_column=len(headers))
     ws['A1'].font=Font(name='Noto Sans Thai',size=18,bold=True,color='245744');ws.row_dimensions[1].height=33
-    ws.append(['รายงานตัวอย่าง · ข้อมูลสาธิต · ส่งออก '+now()]);ws.merge_cells(start_row=2,start_column=1,end_row=2,end_column=len(headers));ws.row_dimensions[2].height=28
+    ws.append([report_label()+' · ส่งออก '+now()]);ws.merge_cells(start_row=2,start_column=1,end_row=2,end_column=len(headers));ws.row_dimensions[2].height=28
     ws.append(headers)
     for row in rows:
         ws.append(["'"+value if isinstance(value,str) and value.startswith(('=','+','-','@')) else value for value in row])
@@ -79,7 +83,7 @@ def workbook_bytes(title,headers,rows):
     ws.freeze_panes='A4';ws.auto_filter.ref=f'A3:{get_column_letter(len(headers))}{max(3,ws.max_row)}';ws.sheet_view.showGridLines=False
     ws.sheet_properties.pageSetUpPr.fitToPage=True;ws.page_setup.orientation='landscape';ws.page_setup.paperSize=ws.PAPERSIZE_A4;ws.page_setup.fitToWidth=1;ws.page_setup.fitToHeight=0;ws.print_title_rows='1:3'
     if 'ค่าเดิม' in headers:
-        ws['A2']='รายงานตัวอย่าง · ข้อมูลสาธิต · ค่าเดิม/ใหม่ฉบับเต็มแยกส่วนอ่านได้ที่แผ่นรายละเอียด'
+        ws['A2']=report_label()+' · ค่าเดิม/ใหม่ฉบับเต็มแยกส่วนอ่านได้ที่แผ่นรายละเอียด'
         detail=wb.create_sheet('รายละเอียด');detail.append(['ลำดับเหตุการณ์','รหัสรายการ','ส่วน','ค่าเดิม','ค่าใหม่'])
         for number,row in enumerate(rows,1):
             before=str(row[headers.index('ค่าเดิม')] or '');after=str(row[headers.index('ค่าใหม่')] or '')
@@ -112,7 +116,7 @@ def pdf_bytes(title,headers,rows):
     header_style=ParagraphStyle('Header',parent=small,fontName='PukmaiThaiBold',textColor=colors.white)
     out=io.BytesIO();pagesize=landscape(A4);width,height=pagesize
     doc=SimpleDocTemplate(out,pagesize=pagesize,leftMargin=30,rightMargin=30,topMargin=30,bottomMargin=33,title=title,author='Pukmai Voice ICS')
-    story=[Paragraph(escape(title),heading),Paragraph('รายงานตัวอย่าง · ข้อมูลสาธิต · ไม่ใช่ใบรับรองจากหน่วยรับรองภายนอก',regular),Paragraph('ส่งออก '+escape(now())+' · '+str(len(rows))+' แถวข้อมูล',small),Spacer(1,14)]
+    story=[Paragraph(escape(title),heading),Paragraph(report_label()+' · ไม่ใช่ใบรับรองจากหน่วยรับรองภายนอก',regular),Paragraph('ส่งออก '+escape(now())+' · '+str(len(rows))+' แถวข้อมูล',small),Spacer(1,14)]
     # A compact primary table and readable detail blocks avoid tiny type or
     # a 14-column table that cannot fit Thai labels on A4.
     if len(headers)>8:
@@ -136,7 +140,7 @@ def pdf_bytes(title,headers,rows):
         table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#275B45')),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#F2F6EC')]),('VALIGN',(0,0),(-1,-1),'TOP'),('GRID',(0,0),(-1,-1),.3,colors.HexColor('#DEE6D5')),('TOPPADDING',(0,0),(-1,-1),8),('BOTTOMPADDING',(0,0),(-1,-1),8)]));story.append(table)
     if not rows:story.append(Paragraph('ไม่มีข้อมูลตรงกับตัวกรองในขอบเขตสิทธิ์ของบัญชีนี้',regular))
     def footer(canvas,document):
-        canvas.setFont('PukmaiThai',8);canvas.setFillColor(colors.HexColor('#7B8B70'));canvas.drawString(30,16,'Pukmai Voice ICS - รายงานตัวอย่าง');canvas.drawRightString(width-30,16,'หน้า '+str(document.page))
+        canvas.setFont('PukmaiThai',8);canvas.setFillColor(colors.HexColor('#7B8B70'));canvas.drawString(30,16,'Pukmai Voice ICS');canvas.drawRightString(width-30,16,'หน้า '+str(document.page))
     doc.build(story,onFirstPage=footer,onLaterPages=footer)
     return out.getvalue()
 

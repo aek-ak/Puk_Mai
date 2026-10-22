@@ -982,13 +982,13 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
   };
   const itemLabel = itemLabels[draft.context.activity] || "รายการ";
   const speechExamples: Record<string, string> = {
-    plant: "ปลูกถั่วเหลือง 20 กิโลกรัม",
+    plant: `ปลูก${crop || "เมล็ดพันธุ์"} 20 กิโลกรัม`,
     input:
       draft.inputKind === "fertilizer"
         ? "ใส่ปุ๋ยคอก 20 กิโลกรัม"
         : "ใช้น้ำหมักหอยเชอรี่ 20 ลิตร",
     harvest: `เก็บ${crop} 80 กิโลกรัม`,
-    deliver: `ส่ง${crop} 80 กิโลกรัม ที่จุดรับผักไหม`,
+    deliver: `ส่ง${crop} 80 กิโลกรัม ไปจุดรับผลผลิต`,
   };
   const speechExample = speechExamples[draft.context.activity];
   const hasDraft = !!(
@@ -1283,7 +1283,9 @@ export default function Farmer({ workspace, view, navigate, refresh }: Props) {
           <section className="home-tip">
             <Leaf size={24} />
             <p>
-              ข้อมูลสมาชิกและทะเบียนในพื้นที่นี้เป็นข้อมูลสาธิต
+              {workspace.demo_mode
+                ? "ข้อมูลสมาชิกและทะเบียนในพื้นที่นี้เป็นข้อมูลสาธิต"
+                : "บันทึกตามสิ่งที่ทำจริง และตรวจข้อมูลก่อนส่งทุกครั้ง"}
               <br />
               การส่งกิจกรรมยังต้องให้เจ้าหน้าที่ตรวจและผู้จัดการอนุมัติภายใน
             </p>
